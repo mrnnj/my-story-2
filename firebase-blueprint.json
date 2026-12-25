@@ -1,0 +1,137 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user identity settings and visual theme preferences.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "identityMode": { "type": "string", "enum": ["REAL_NAME", "PEN_NAME", "ANONYMOUS"] },
+        "realName": { "type": "string", "description": "Optional real display name (max 60 chars)." },
+        "penName": { "type": "string", "description": "Optional pen name (max 40 chars)." },
+        "bio": { "type": "string", "description": "Short author bio (max 240 chars)." },
+        "themeId": { "type": "string", "enum": ["PARCHMENT", "MIDNIGHT_INK", "BOTANICAL_SAGE", "DUSK_VELVET"] },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "identityMode", "themeId", "createdAt", "updatedAt"]
+    },
+    "Story": {
+      "title": "Story",
+      "description": "A preserved personal journal entry linked to a question, private by default.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "questionId": { "type": "string" },
+        "questionText": { "type": "string" },
+        "category": { "type": "string", "enum": ["GAMING", "MUSIC", "MUSICALS_THEATRE", "BOOKS_READING", "FILM_TV", "PERSONAL_LIFE", "REFLECTION_PHILOSOPHY", "QUICKFIRE_FUN"] },
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "mood": { "type": "string" },
+        "lifeStage": { "type": "string" },
+        "visibility": { "type": "string", "enum": ["PRIVATE", "PUBLIC"] },
+        "commentPolicy": { "type": "string", "enum": ["NOBODY", "ANYONE"] },
+        "authorDisplayName": { "type": "string" },
+        "mediaUris": { "type": "array", "description": "Up to 10 local photo/video URI strings." },
+        "mediaTypes": { "type": "array", "description": "Up to 10 media type strings (IMAGE/VIDEO)." },
+        "reflectionCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "questionId", "questionText", "category", "body", "visibility", "commentPolicy", "authorDisplayName", "reflectionCount", "createdAt", "updatedAt"]
+    },
+    "Reflection": {
+      "title": "Reflection",
+      "description": "A later perspective written in the Reflection Room without overwriting the original story.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "storyId": { "type": "string" },
+        "body": { "type": "string" },
+        "perspectiveTag": { "type": "string" },
+        "mood": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "storyId", "body", "createdAt", "updatedAt"]
+    },
+    "Milestone": {
+      "title": "Milestone",
+      "description": "A personal life event displayed on the chronological Life Timeline.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "note": { "type": "string" },
+        "year": { "type": "integer" },
+        "month": { "type": "integer" },
+        "category": { "type": "string" },
+        "linkedStoryId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "title", "year", "category", "createdAt", "updatedAt"]
+    },
+    "PublicStory": {
+      "title": "PublicStory",
+      "description": "Sanitized published copy of a story for the optional community feed.",
+      "type": "object",
+      "properties": {
+        "authorId": { "type": "string" },
+        "authorDisplayName": { "type": "string" },
+        "identityMode": { "type": "string", "enum": ["REAL_NAME", "PEN_NAME", "ANONYMOUS"] },
+        "questionId": { "type": "string" },
+        "questionText": { "type": "string" },
+        "category": { "type": "string", "enum": ["GAMING", "MUSIC", "MUSICALS_THEATRE", "BOOKS_READING", "FILM_TV", "PERSONAL_LIFE", "REFLECTION_PHILOSOPHY", "QUICKFIRE_FUN"] },
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "mood": { "type": "string" },
+        "visibility": { "type": "string", "enum": ["PUBLIC"] },
+        "commentPolicy": { "type": "string", "enum": ["NOBODY", "ANYONE"] },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["authorId", "authorDisplayName", "identityMode", "questionId", "questionText", "category", "body", "visibility", "commentPolicy", "createdAt", "updatedAt"]
+    },
+    "StoryComment": {
+      "title": "StoryComment",
+      "description": "A comment on a public story, allowed only when permitted by the story author's commentPolicy.",
+      "type": "object",
+      "properties": {
+        "storyId": { "type": "string" },
+        "authorId": { "type": "string" },
+        "authorDisplayName": { "type": "string" },
+        "body": { "type": "string" },
+        "visibility": { "type": "string", "enum": ["PUBLIC"] },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["storyId", "authorId", "authorDisplayName", "body", "visibility", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user identity settings and visual theme preference."
+    },
+    "/users/{userId}/stories/{storyId}": {
+      "schema": { "$ref": "#/entities/Story" },
+      "description": "Private-by-default journal entries owned by a single user."
+    },
+    "/users/{userId}/stories/{storyId}/reflections/{reflectionId}": {
+      "schema": { "$ref": "#/entities/Reflection" },
+      "description": "Reflection Room perspectives appended to a preserved original story."
+    },
+    "/users/{userId}/milestones/{milestoneId}": {
+      "schema": { "$ref": "#/entities/Milestone" },
+      "description": "Personal milestones on a user's life timeline."
+    },
+    "/public_stories/{storyId}": {
+      "schema": { "$ref": "#/entities/PublicStory" },
+      "description": "Optional published community stories shared by authors."
+    },
+    "/public_stories/{storyId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/StoryComment" },
+      "description": "Comments on public stories governed by the author's commentPolicy."
+    }
+  }
+}

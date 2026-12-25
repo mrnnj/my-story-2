@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">My Story</string>
+    <string name="tagline">One question. One story. One piece of your life preserved.</string>
+    <string name="auth_eyebrow">A PERSONAL ARCHIVE</string>
+    <string name="auth_philosophy">A place to preserve a life, not perform one. Private by default, with no streaks, ads, or pressure.</string>
+    <string name="auth_footer_note">Your life. Your stories. Your choice.</string>
+    <string name="sign_in_with_google">Sign in with Google</string>
+    <string name="cd_auth_cover">Stacked heirloom journals in warm afternoon sunlight</string>
+    <string name="widget_description">Displays your gentle daily question from My Story with quick shortcuts to write or shuffle.</string>
+</resources>

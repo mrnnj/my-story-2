@@ -1,0 +1,298 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidCategory(cat) {
+      return cat in [
+        'GAMING',
+        'MUSIC',
+        'MUSICALS_THEATRE',
+        'BOOKS_READING',
+        'FILM_TV',
+        'PERSONAL_LIFE',
+        'REFLECTION_PHILOSOPHY',
+        'QUICKFIRE_FUN'
+      ];
+    }
+
+    function isValidIdentityMode(mode) {
+      return mode in ['REAL_NAME', 'PEN_NAME', 'ANONYMOUS'];
+    }
+
+    function isValidThemeId(themeId) {
+      return themeId in ['PARCHMENT', 'MIDNIGHT_INK', 'BOTANICAL_SAGE', 'DUSK_VELVET'];
+    }
+
+    function isValidCommentPolicy(policy) {
+      return policy in ['NOBODY', 'ANYONE'];
+    }
+
+    function isValidStringList(listVal, maxLen) {
+      return listVal is list &&
+        listVal.size() <= maxLen &&
+        (listVal.size() == 0 || (listVal[0] is string && listVal[0].size() <= 500));
+    }
+
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() <= 128 &&
+        isValidIdentityMode(data.identityMode) &&
+        isValidThemeId(data.themeId) &&
+        (!('realName' in data) || (data.realName is string && data.realName.size() <= 60)) &&
+        (!('penName' in data) || (data.penName is string && data.penName.size() <= 40)) &&
+        (!('bio' in data) || (data.bio is string && data.bio.size() <= 240)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidStory(data) {
+      return data.userId is string && data.userId.size() <= 128 &&
+        data.questionId is string && data.questionId.size() >= 1 && data.questionId.size() <= 64 &&
+        data.questionText is string && data.questionText.size() >= 1 && data.questionText.size() <= 350 &&
+        isValidCategory(data.category) &&
+        data.body is string && data.body.size() >= 1 && data.body.size() <= 20000 &&
+        data.visibility in ['PRIVATE', 'PUBLIC'] &&
+        isValidCommentPolicy(data.commentPolicy) &&
+        data.authorDisplayName is string && data.authorDisplayName.size() >= 1 && data.authorDisplayName.size() <= 60 &&
+        data.reflectionCount is int && data.reflectionCount >= 0 && data.reflectionCount <= 10000 &&
+        (!('title' in data) || (data.title is string && data.title.size() <= 120)) &&
+        (!('mood' in data) || (data.mood is string && data.mood.size() <= 40)) &&
+        (!('lifeStage' in data) || (data.lifeStage is string && data.lifeStage.size() <= 60)) &&
+        (!('mediaUris' in data) || isValidStringList(data.mediaUris, 10)) &&
+        (!('mediaTypes' in data) || isValidStringList(data.mediaTypes, 10)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidReflection(data) {
+      return data.userId is string && data.userId.size() <= 128 &&
+        data.storyId is string && isValidId(data.storyId) &&
+        data.body is string && data.body.size() >= 1 && data.body.size() <= 10000 &&
+        (!('perspectiveTag' in data) || (data.perspectiveTag is string && data.perspectiveTag.size() <= 60)) &&
+        (!('mood' in data) || (data.mood is string && data.mood.size() <= 40)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidMilestone(data) {
+      return data.userId is string && data.userId.size() <= 128 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.year is int && data.year >= 1900 && data.year <= 2100 &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 40 &&
+        (!('note' in data) || (data.note is string && data.note.size() <= 1000)) &&
+        (!('month' in data) || (data.month is int && data.month >= 1 && data.month <= 12)) &&
+        (!('linkedStoryId' in data) || (data.linkedStoryId is string && data.linkedStoryId.size() <= 128)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPublicStory(data) {
+      return data.authorId is string && data.authorId.size() <= 128 &&
+        data.authorDisplayName is string && data.authorDisplayName.size() >= 1 && data.authorDisplayName.size() <= 60 &&
+        isValidIdentityMode(data.identityMode) &&
+        data.questionId is string && data.questionId.size() >= 1 && data.questionId.size() <= 64 &&
+        data.questionText is string && data.questionText.size() >= 1 && data.questionText.size() <= 350 &&
+        isValidCategory(data.category) &&
+        data.body is string && data.body.size() >= 1 && data.body.size() <= 20000 &&
+        data.visibility == 'PUBLIC' &&
+        isValidCommentPolicy(data.commentPolicy) &&
+        (!('title' in data) || (data.title is string && data.title.size() <= 120)) &&
+        (!('mood' in data) || (data.mood is string && data.mood.size() <= 40)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidStoryComment(data) {
+      return data.storyId is string && isValidId(data.storyId) &&
+        data.authorId is string && data.authorId.size() <= 128 &&
+        data.authorDisplayName is string && data.authorDisplayName.size() >= 1 && data.authorDisplayName.size() <= 60 &&
+        data.body is string && data.body.size() >= 1 && data.body.size() <= 1500 &&
+        data.visibility == 'PUBLIC' &&
+        isValidTimestamp(data.createdAt);
+    }
+
+    // Private User Profile (strictly owner-only)
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+        isValidId(userId) &&
+        incoming().userId == request.auth.uid &&
+        incoming().keys().hasAll(['userId', 'identityMode', 'themeId', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'identityMode', 'realName', 'penName', 'bio', 'themeId', 'createdAt', 'updatedAt']) &&
+        isValidUserProfile(incoming());
+
+      allow update: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['identityMode', 'realName', 'penName', 'bio', 'themeId', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // Private-by-default Stories subcollection (strictly owner-only)
+      match /stories/{storyId} {
+        allow get: if isOwner(userId) && isValidId(storyId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(storyId) &&
+          incoming().userId == request.auth.uid &&
+          incoming().reflectionCount == 0 &&
+          incoming().keys().hasAll(['userId', 'questionId', 'questionText', 'category', 'body', 'visibility', 'commentPolicy', 'authorDisplayName', 'reflectionCount', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'questionId', 'questionText', 'category', 'title', 'body', 'mood', 'lifeStage', 'visibility', 'commentPolicy', 'authorDisplayName', 'mediaUris', 'mediaTypes', 'reflectionCount', 'createdAt', 'updatedAt']) &&
+          isValidStory(incoming());
+
+        allow update: if isOwner(userId) &&
+          isValidId(storyId) &&
+          isValidStory(incoming()) &&
+          incoming().userId == existing().userId &&
+          incoming().questionId == existing().questionId &&
+          incoming().questionText == existing().questionText &&
+          incoming().category == existing().category &&
+          incoming().createdAt == existing().createdAt &&
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'body', 'mood', 'lifeStage', 'visibility', 'commentPolicy', 'authorDisplayName', 'mediaUris', 'mediaTypes', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['reflectionCount', 'updatedAt'])
+          );
+
+        allow delete: if isOwner(userId) && isValidId(storyId);
+
+        // Reflection Room subcollection (original story preserved separately)
+        match /reflections/{reflectionId} {
+          allow get: if isOwner(userId) && isValidId(storyId) && isValidId(reflectionId);
+          allow list: if isOwner(userId) && isValidId(storyId);
+
+          allow create: if isOwner(userId) &&
+            isValidId(storyId) &&
+            isValidId(reflectionId) &&
+            incoming().userId == request.auth.uid &&
+            incoming().storyId == storyId &&
+            incoming().keys().hasAll(['userId', 'storyId', 'body', 'createdAt', 'updatedAt']) &&
+            incoming().keys().hasOnly(['userId', 'storyId', 'body', 'perspectiveTag', 'mood', 'createdAt', 'updatedAt']) &&
+            isValidReflection(incoming()) &&
+            exists(/databases/$(database)/documents/users/$(userId)/stories/$(storyId));
+
+          allow update: if isOwner(userId) &&
+            isValidId(storyId) &&
+            isValidId(reflectionId) &&
+            isValidReflection(incoming()) &&
+            incoming().userId == existing().userId &&
+            incoming().storyId == existing().storyId &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['body', 'perspectiveTag', 'mood', 'updatedAt']);
+
+          allow delete: if isOwner(userId) && isValidId(storyId) && isValidId(reflectionId);
+        }
+      }
+
+      // Personal Milestones / Life Timeline subcollection
+      match /milestones/{milestoneId} {
+        allow get: if isOwner(userId) && isValidId(milestoneId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(milestoneId) &&
+          incoming().userId == request.auth.uid &&
+          incoming().keys().hasAll(['userId', 'title', 'year', 'category', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'title', 'note', 'year', 'month', 'category', 'linkedStoryId', 'createdAt', 'updatedAt']) &&
+          isValidMilestone(incoming());
+
+        allow update: if isOwner(userId) &&
+          isValidId(milestoneId) &&
+          isValidMilestone(incoming()) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'note', 'year', 'month', 'category', 'linkedStoryId', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(milestoneId);
+      }
+    }
+
+    // Optional Community Published Stories
+    match /public_stories/{storyId} {
+      allow get: if isSignedIn() && isValidId(storyId) && existing().visibility == 'PUBLIC';
+      allow list: if isSignedIn() && resource.data.visibility == 'PUBLIC';
+
+      allow create: if isSignedIn() &&
+        isValidId(storyId) &&
+        incoming().authorId == request.auth.uid &&
+        incoming().visibility == 'PUBLIC' &&
+        incoming().keys().hasAll(['authorId', 'authorDisplayName', 'identityMode', 'questionId', 'questionText', 'category', 'body', 'visibility', 'commentPolicy', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['authorId', 'authorDisplayName', 'identityMode', 'questionId', 'questionText', 'category', 'title', 'body', 'mood', 'visibility', 'commentPolicy', 'createdAt', 'updatedAt']) &&
+        isValidPublicStory(incoming());
+
+      allow update: if isSignedIn() &&
+        isValidId(storyId) &&
+        isValidPublicStory(incoming()) &&
+        existing().authorId == request.auth.uid &&
+        incoming().authorId == existing().authorId &&
+        incoming().questionId == existing().questionId &&
+        incoming().questionText == existing().questionText &&
+        incoming().category == existing().category &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['authorDisplayName', 'identityMode', 'title', 'body', 'mood', 'commentPolicy', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(storyId) && existing().authorId == request.auth.uid;
+
+      // Comments governed by story author's commentPolicy
+      match /comments/{commentId} {
+        allow get: if isSignedIn() && isValidId(storyId) && isValidId(commentId) && existing().visibility == 'PUBLIC';
+        allow list: if isSignedIn() && resource.data.visibility == 'PUBLIC';
+
+        allow create: if isSignedIn() &&
+          isValidId(storyId) &&
+          isValidId(commentId) &&
+          incoming().authorId == request.auth.uid &&
+          incoming().storyId == storyId &&
+          incoming().visibility == 'PUBLIC' &&
+          incoming().keys().hasAll(['storyId', 'authorId', 'authorDisplayName', 'body', 'visibility', 'createdAt']) &&
+          incoming().keys().hasOnly(['storyId', 'authorId', 'authorDisplayName', 'body', 'visibility', 'createdAt']) &&
+          isValidStoryComment(incoming()) &&
+          (
+            get(/databases/$(database)/documents/public_stories/$(storyId)).data.commentPolicy == 'ANYONE' ||
+            get(/databases/$(database)/documents/public_stories/$(storyId)).data.authorId == request.auth.uid
+          );
+
+        allow update: if false;
+
+        allow delete: if isSignedIn() &&
+          isValidId(storyId) &&
+          isValidId(commentId) &&
+          (
+            existing().authorId == request.auth.uid ||
+            get(/databases/$(database)/documents/public_stories/$(storyId)).data.authorId == request.auth.uid
+          );
+      }
+    }
+  }
+}

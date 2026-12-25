@@ -1,0 +1,6 @@
+{
+  "name": "My Story",
+  "description": "A personal journaling and storytelling app with 500+ original questions, the Reflection Room, life timelines, optional community sharing, and a home-screen widget.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -141,7 +141,8 @@ enum class CommentPolicy(val label: String, val subtitle: String) {
 data class Question(
     val id: String,
     val category: StoryCategory,
-    val text: String
+    val text: String,
+    val isCustom: Boolean = false
 )
 
 sealed interface UiState<out T> {
@@ -189,6 +190,7 @@ data class Story(
     val authorDisplayName: String = "Storyteller",
     val mediaUris: List<String> = emptyList(),
     val mediaTypes: List<String> = emptyList(),
+    val shareMedia: Boolean = false,
     val reflectionCount: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -237,6 +239,8 @@ data class PublicStory(
     val mood: String = "",
     val visibility: String = StoryVisibility.PUBLIC.name,
     val commentPolicy: String = CommentPolicy.NOBODY.name,
+    val mediaUrls: List<String> = emptyList(),
+    val mediaTypes: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -260,3 +264,47 @@ val SuggestedMoods = listOf(
 val PerspectiveTags = listOf(
     "Looking back", "One year later", "Changed my mind", "Still true", "New gratitude", "Clearer now", "A softer view"
 )
+
+@Keep
+@IgnoreExtraProperties
+data class CustomQuestion(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val category: String = StoryCategory.PERSONAL_LIFE.name,
+    val text: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+) {
+    fun toQuestion(): Question = Question(
+        id = "custom_$id",
+        category = StoryCategory.fromRaw(category),
+        text = text,
+        isCustom = true
+    )
+}
+
+@Keep
+@IgnoreExtraProperties
+data class MutedAuthor(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val mutedAuthorId: String = "",
+    val mutedDisplayName: String = "Storyteller",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+data class UploadProgressState(
+    val current: Int,
+    val total: Int,
+    val fraction: Float
+)
+
+data class StoryDraft(
+    val questionId: String,
+    val title: String,
+    val body: String,
+    val mood: String,
+    val lifeStage: String
+) {
+    fun hasContent(): Boolean =
+        title.isNotBlank() || body.isNotBlank() || mood.isNotBlank() || lifeStage.isNotBlank()
+}

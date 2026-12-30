@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.Create
+import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Shuffle
 import androidx.compose.material.icons.outlined.Spa
 import androidx.compose.material.icons.outlined.Widgets
@@ -66,11 +67,13 @@ import java.util.Locale
 fun TodayScreen(
     dailyQuestion: Question,
     storiesState: UiState<List<Story>>,
+    publicStoryCount: Int,
     displayName: String,
     onAnswerQuestion: (Question) -> Unit,
     onAnotherQuestion: () -> Unit,
     onOpenStory: (Story) -> Unit,
     onExploreLibrary: () -> Unit,
+    onOpenWall: () -> Unit,
     onOpenTimeline: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -293,6 +296,62 @@ fun TodayScreen(
                 }
             }
 
+            // Sharing Wall Ribbon
+            item {
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    shape = RoundedCornerShape(18.dp),
+                    border = BorderStroke(1.dp, extra.hairline),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .clickable(onClick = onOpenWall)
+                        .testTag("open_sharing_wall_banner")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Public,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column {
+                                Text(
+                                    text = if (publicStoryCount > 0) {
+                                        "Sharing Wall · $publicStoryCount ${if (publicStoryCount == 1) "story" else "stories"}"
+                                    } else {
+                                        "Sharing Wall"
+                                    },
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "See how different people answered the same questions",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.ArrowForward,
+                            contentDescription = "Open Sharing Wall",
+                            tint = MaterialTheme.colorScheme.secondary
+                        )
+                    }
+                }
+            }
+
             // Reflection Room Feature Card
             item {
                 Surface(
@@ -462,7 +521,7 @@ fun TodayScreen(
                                     )
                                     Spacer(modifier = Modifier.height(4.dp))
                                     Text(
-                                        text = "Begin with today’s question or browse 512 prompts whenever inspiration calls.",
+                                        text = "Begin with today’s question or browse ${QuestionBank.totalCount} prompts whenever inspiration calls.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )

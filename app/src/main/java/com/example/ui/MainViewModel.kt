@@ -3,20 +3,26 @@ package com.example.ui
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.JournalExporter
 import com.example.data.PreferencesStore
+import com.example.data.ReminderSettings
 import com.example.data.StoryRepository
 import com.example.data.model.CommentPolicy
+import com.example.data.model.CustomQuestion
 import com.example.data.model.IdentityMode
 import com.example.data.model.JournalThemeId
 import com.example.data.model.Milestone
+import com.example.data.model.MutedAuthor
 import com.example.data.model.PublicStory
 import com.example.data.model.Question
 import com.example.data.model.Reflection
 import com.example.data.model.Story
 import com.example.data.model.StoryCategory
 import com.example.data.model.StoryComment
+import com.example.data.model.StoryDraft
 import com.example.data.model.StoryVisibility
 import com.example.data.model.UiState
+import com.example.data.model.UploadProgressState
 import com.example.data.model.UserProfile
 import com.example.data.questions.QuestionBank
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -44,7 +50,8 @@ class MainViewModel(
     val currentUserId: String,
     private val fallbackDisplayName: String,
     private val onThemeApplied: (JournalThemeId) -> Unit,
-    private val onWidgetQuestionChanged: (Question) -> Unit
+    private val onWidgetQuestionChanged: (Question) -> Unit,
+    private val onReminderChanged: (ReminderSettings) -> Unit = {}
 ) : ViewModel() {
 
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
@@ -55,6 +62,12 @@ class MainViewModel(
 
     private val _isSaving = MutableStateFlow(false)
     val isSaving: StateFlow<Boolean> = _isSaving.asStateFlow()
+
+    private val _uploadProgress = MutableStateFlow<UploadProgressState?>(null)
+    val uploadProgress: StateFlow<UploadProgressState?> = _uploadProgress.asStateFlow()
+
+    val reminderSettings: StateFlow<ReminderSettings> = preferencesStore.reminderSettingsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), ReminderSettings())
 
     val profileState: StateFlow<UiState<UserProfile?>> = repository.observeProfile(currentUserId)
         .map<UserProfile?, UiState<UserProfile?>> { profile ->
@@ -90,6 +103,20 @@ class MainViewModel(
             handleFlowError(error, "public stories") { emit(UiState.Error(it)) }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
+
+    val customQuestionsState: StateFlow<UiState<List<CustomQuestion>>> = repository.observeCustomQuestions(currentUserId)
+        .map<List<CustomQuestion>, UiState<List<CustomQuestion>>> { UiState.Success(it) }
+        .catch { error ->
+            handleFlowError(error, "custom prompts") { emit(UiState.Error(it)) }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Success(emptyList()))
+
+    val mutedAuthorsState: StateFlow<UiState<List<MutedAuthor>>> = repository.observeMutedAuthors(currentUserId)
+        .map<List<MutedAuthor>, UiState<List<MutedAuthor>>> { UiState.Success(it) }
+        .catch { error ->
+            handleFlowError(error, "muted authors") { emit(UiState.Error(it)) }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Success(emptyList()))
 
     private val _selectedStoryId = MutableStateFlow<String?>(null)
     val reflectionsState: StateFlow<UiState<List<Reflection>>> = _selectedStoryId
@@ -131,6 +158,9 @@ class MainViewModel(
             val resolved = savedQid?.let { QuestionBank.byId(it) } ?: QuestionBank.dailyQuestion()
             _dailyQuestion.value = resolved
             onWidgetQuestionChanged(resolved)
+
+            val savedReminder = preferencesStore.reminderSettingsFlow.first()
+            onReminderChanged(savedReminder)
         }
     }
 
@@ -174,6 +204,7 @@ class MainViewModel(
         commentPolicy: CommentPolicy,
         mediaUris: List<String>,
         mediaTypes: List<String>,
+        shareMedia: Boolean,
         onSuccess: (String) -> Unit
     ) {
         if (body.trim().isEmpty()) {
@@ -186,6 +217,10 @@ class MainViewModel(
 
         viewModelScope.launch {
             _isSaving.value = true
+            _uploadProgress.value = null
+            val progressCallback: (Int, Int, Float) -> Unit = { current, total, fraction ->
+                _uploadProgress.value = UploadProgressState(current, total, fraction)
+            }
             val result = if (existing == null) {
                 repository.createStory(
                     question = question,
@@ -198,7 +233,11 @@ class MainViewModel(
                     authorDisplayName = authorDisplayName,
                     identityMode = identityMode,
                     mediaUris = mediaUris,
-                    mediaTypes = mediaTypes
+                    mediaTypes = mediaTypes,
+                    shareMedia = shareMedia,
+                    onUploadProgress = if (visibility == StoryVisibility.PUBLIC && shareMedia && mediaUris.isNotEmpty()) {
+                        progressCallback
+                    } else null
                 )
             } else {
                 repository.updateStory(
@@ -212,14 +251,26 @@ class MainViewModel(
                     authorDisplayName = authorDisplayName,
                     identityMode = identityMode,
                     mediaUris = mediaUris,
-                    mediaTypes = mediaTypes
+                    mediaTypes = mediaTypes,
+                    shareMedia = shareMedia,
+                    onUploadProgress = if (visibility == StoryVisibility.PUBLIC && shareMedia && mediaUris.isNotEmpty()) {
+                        progressCallback
+                    } else null
                 ).map { existing.id }
             }
+            _uploadProgress.value = null
             _isSaving.value = false
             result.onSuccess { storyId ->
+                if (existing == null) {
+                    preferencesStore.clearDraft(question.id)
+                }
                 _messages.tryEmit(
                     if (visibility == StoryVisibility.PUBLIC) {
-                        "Story preserved and published to Community."
+                        if (shareMedia && mediaUris.isNotEmpty()) {
+                            "Story and selected media published to the Sharing Wall."
+                        } else {
+                            "Story preserved and published to the Sharing Wall."
+                        }
                     } else {
                         "Story preserved privately."
                     }
@@ -327,6 +378,21 @@ class MainViewModel(
         }
     }
 
+    fun reportPublicStory(storyId: String, reason: String, onSuccess: () -> Unit = {}) {
+        if (reason.trim().isEmpty()) return
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = repository.reportPublicStory(storyId, reason)
+            _isSaving.value = false
+            result.onSuccess {
+                _messages.tryEmit("Thank you. Your report has been sent for review.")
+                onSuccess()
+            }.onFailure {
+                _messages.tryEmit("Couldn't submit report right now. Please try again.")
+            }
+        }
+    }
+
     fun applyTheme(themeId: JournalThemeId) {
         onThemeApplied(themeId)
         viewModelScope.launch {
@@ -361,6 +427,155 @@ class MainViewModel(
                 _messages.tryEmit("Identity & preferences saved.")
             }.onFailure {
                 _messages.tryEmit("Couldn't update profile right now.")
+            }
+        }
+    }
+
+    // --- Drafts & Gentle Reminders ---
+
+    suspend fun loadDraft(questionId: String): StoryDraft? =
+        preferencesStore.loadDraft(questionId)
+
+    fun saveDraft(draft: StoryDraft) {
+        viewModelScope.launch {
+            preferencesStore.saveDraft(draft)
+        }
+    }
+
+    fun clearDraft(questionId: String) {
+        viewModelScope.launch {
+            preferencesStore.clearDraft(questionId)
+        }
+    }
+
+    fun updateReminderSettings(settings: ReminderSettings) {
+        viewModelScope.launch {
+            preferencesStore.saveReminderSettings(settings)
+            onReminderChanged(settings)
+            _messages.tryEmit(
+                if (settings.enabled) {
+                    "Gentle ${settings.frequency.label.lowercase()} invitation scheduled."
+                } else {
+                    "Writing reminders turned off."
+                }
+            )
+        }
+    }
+
+    // --- Quick Sharing Wall Author & Safety Controls ---
+
+    fun quickUnpublishStory(storyId: String) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = repository.quickUnpublishStory(storyId)
+            _isSaving.value = false
+            result.onSuccess {
+                _messages.tryEmit("Story returned to Private and removed from the wall.")
+            }.onFailure {
+                _messages.tryEmit("Couldn't unpublish story right now.")
+            }
+        }
+    }
+
+    fun quickToggleComments(storyId: String, allowComments: Boolean) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = repository.quickToggleComments(storyId, allowComments)
+            _isSaving.value = false
+            result.onSuccess {
+                _messages.tryEmit(if (allowComments) "Reader notes opened." else "Comments turned off.")
+            }.onFailure {
+                _messages.tryEmit("Couldn't update comment setting right now.")
+            }
+        }
+    }
+
+    fun muteAuthor(authorId: String, displayName: String) {
+        viewModelScope.launch {
+            repository.muteAuthor(authorId, displayName)
+                .onSuccess { _messages.tryEmit("Stories by $displayName are now hidden from your wall.") }
+                .onFailure { _messages.tryEmit("Couldn't mute author right now.") }
+        }
+    }
+
+    fun unmuteAuthor(authorId: String, displayName: String) {
+        viewModelScope.launch {
+            repository.unmuteAuthor(authorId)
+                .onSuccess { _messages.tryEmit("$displayName is visible on your wall again.") }
+                .onFailure { _messages.tryEmit("Couldn't unmute author right now.") }
+        }
+    }
+
+    // --- Custom Prompts ---
+
+    fun addCustomQuestion(category: StoryCategory, text: String, onSuccess: () -> Unit) {
+        if (text.trim().length < 3) {
+            _messages.tryEmit("Write a prompt of at least 3 characters.")
+            return
+        }
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = repository.addCustomQuestion(category, text)
+            _isSaving.value = false
+            result.onSuccess {
+                _messages.tryEmit("Custom prompt added to your Library.")
+                onSuccess()
+            }.onFailure { err ->
+                _messages.tryEmit(err.localizedMessage ?: "Couldn't add prompt.")
+            }
+        }
+    }
+
+    fun deleteCustomQuestion(questionId: String) {
+        viewModelScope.launch {
+            repository.deleteCustomQuestion(questionId)
+                .onSuccess { _messages.tryEmit("Custom prompt removed.") }
+                .onFailure { _messages.tryEmit("Couldn't remove prompt.") }
+        }
+    }
+
+    // --- Export & Account Deletion ---
+
+    fun prepareExportContent(asJson: Boolean, onReady: (String) -> Unit) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val profile = (profileState.value as? UiState.Success)?.data
+            val stories = (storiesState.value as? UiState.Success)?.data.orEmpty()
+            val milestones = (milestonesState.value as? UiState.Success)?.data.orEmpty()
+            val customQuestions = (customQuestionsState.value as? UiState.Success)?.data.orEmpty()
+            val result = repository.buildExportPayload(
+                userId = currentUserId,
+                profile = profile,
+                stories = stories,
+                milestones = milestones,
+                customQuestions = customQuestions
+            )
+            _isSaving.value = false
+            result.onSuccess { payload ->
+                val content = if (asJson) {
+                    JournalExporter.toJsonString(payload)
+                } else {
+                    JournalExporter.toMarkdownString(payload)
+                }
+                onReady(content)
+            }.onFailure {
+                _messages.tryEmit("Couldn't prepare your export right now.")
+            }
+        }
+    }
+
+    fun deleteAccountAndData(onDeleted: () -> Unit) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = repository.deleteAllUserDataAndAccount()
+            _isSaving.value = false
+            result.onSuccess {
+                preferencesStore.clearAll()
+                onReminderChanged(ReminderSettings(enabled = false))
+                _messages.tryEmit("Your account and journal data have been deleted.")
+                onDeleted()
+            }.onFailure { err ->
+                _messages.tryEmit(err.localizedMessage ?: "Couldn't delete account right now.")
             }
         }
     }

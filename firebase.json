@@ -5,6 +5,18 @@
       "rules": "firestore.rules"
     }
   ],
+  "hosting": {
+    "public": "web-wall",
+    "ignore": [
+      "firebase.json",
+      "**/.*",
+      "**/node_modules/**",
+      "README.md"
+    ]
+  },
+  "storage": {
+    "rules": "storage.rules"
+  },
   "emulators": {
     "firestore": {
       "host": "127.0.0.1",

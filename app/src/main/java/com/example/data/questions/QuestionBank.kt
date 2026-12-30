@@ -8,13 +8,21 @@ import kotlin.random.Random
 object QuestionBank {
     val allQuestions: List<Question> = buildList {
         addAll(GamingQuestions)
+        addAll(GamingQuestionsExtra)
         addAll(MusicQuestions)
+        addAll(MusicQuestionsExtra)
         addAll(TheatreQuestions)
+        addAll(TheatreQuestionsExtra)
         addAll(BooksQuestions)
+        addAll(BooksQuestionsExtra)
         addAll(FilmTvQuestions)
+        addAll(FilmTvQuestionsExtra)
         addAll(PersonalLifeQuestions)
+        addAll(PersonalLifeQuestionsExtra)
         addAll(PhilosophyQuestions)
+        addAll(PhilosophyQuestionsExtra)
         addAll(QuickfireQuestions)
+        addAll(QuickfireQuestionsExtra)
     }
 
     val totalCount: Int = allQuestions.size

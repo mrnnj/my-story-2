@@ -34,6 +34,7 @@
         "authorDisplayName": { "type": "string" },
         "mediaUris": { "type": "array", "description": "Up to 10 local photo/video URI strings." },
         "mediaTypes": { "type": "array", "description": "Up to 10 media type strings (IMAGE/VIDEO)." },
+        "shareMedia": { "type": "boolean", "description": "Optional explicit opt-in flag to share attached media publicly." },
         "reflectionCount": { "type": "integer" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
@@ -88,6 +89,8 @@
         "mood": { "type": "string" },
         "visibility": { "type": "string", "enum": ["PUBLIC"] },
         "commentPolicy": { "type": "string", "enum": ["NOBODY", "ANYONE"] },
+        "mediaUrls": { "type": "array", "description": "Up to 10 opted-in public HTTPS Firebase Storage download URLs." },
+        "mediaTypes": { "type": "array", "description": "Up to 10 media type strings (IMAGE/VIDEO) aligned with mediaUrls." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
       },
@@ -106,6 +109,42 @@
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
       },
       "required": ["storyId", "authorId", "authorDisplayName", "body", "visibility", "createdAt"]
+    },
+    "StoryReport": {
+      "title": "StoryReport",
+      "description": "A write-only moderation report submitted by a signed-in user for a public story.",
+      "type": "object",
+      "properties": {
+        "storyId": { "type": "string" },
+        "reporterId": { "type": "string" },
+        "reason": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["storyId", "reporterId", "reason", "createdAt"]
+    },
+    "CustomQuestion": {
+      "title": "CustomQuestion",
+      "description": "A user-authored custom writing prompt stored privately for their own journal.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "category": { "type": "string", "enum": ["GAMING", "MUSIC", "MUSICALS_THEATRE", "BOOKS_READING", "FILM_TV", "PERSONAL_LIFE", "REFLECTION_PHILOSOPHY", "QUICKFIRE_FUN"] },
+        "text": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "category", "text", "createdAt"]
+    },
+    "MutedAuthor": {
+      "title": "MutedAuthor",
+      "description": "A Sharing Wall author muted by the signed-in user for personal feed filtering.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "mutedAuthorId": { "type": "string" },
+        "mutedDisplayName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "mutedAuthorId", "mutedDisplayName", "createdAt"]
     }
   },
   "firestore": {
@@ -125,13 +164,25 @@
       "schema": { "$ref": "#/entities/Milestone" },
       "description": "Personal milestones on a user's life timeline."
     },
+    "/users/{userId}/custom_questions/{questionId}": {
+      "schema": { "$ref": "#/entities/CustomQuestion" },
+      "description": "User-authored custom journal prompts (strictly owner-only)."
+    },
+    "/users/{userId}/muted_authors/{authorId}": {
+      "schema": { "$ref": "#/entities/MutedAuthor" },
+      "description": "Authors muted from the user's personal Sharing Wall view (strictly owner-only)."
+    },
     "/public_stories/{storyId}": {
       "schema": { "$ref": "#/entities/PublicStory" },
-      "description": "Optional published community stories shared by authors."
+      "description": "Optional published stories readable on the Sharing Wall where visibility == PUBLIC."
     },
     "/public_stories/{storyId}/comments/{commentId}": {
       "schema": { "$ref": "#/entities/StoryComment" },
       "description": "Comments on public stories governed by the author's commentPolicy."
+    },
+    "/story_reports/{reportId}": {
+      "schema": { "$ref": "#/entities/StoryReport" },
+      "description": "Write-only moderation reports for public stories."
     }
   }
 }

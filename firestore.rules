@@ -61,6 +61,12 @@ service cloud.firestore {
         (listVal.size() == 0 || (listVal[0] is string && listVal[0].size() <= 500));
     }
 
+    function isValidUrlList(listVal, maxLen) {
+      return listVal is list &&
+        listVal.size() <= maxLen &&
+        (listVal.size() == 0 || (listVal[0] is string && listVal[0].size() <= 1000 && listVal[0].matches('^https://.*$')));
+    }
+
     function isValidUserProfile(data) {
       return data.userId is string && data.userId.size() <= 128 &&
         isValidIdentityMode(data.identityMode) &&
@@ -87,6 +93,7 @@ service cloud.firestore {
         (!('lifeStage' in data) || (data.lifeStage is string && data.lifeStage.size() <= 60)) &&
         (!('mediaUris' in data) || isValidStringList(data.mediaUris, 10)) &&
         (!('mediaTypes' in data) || isValidStringList(data.mediaTypes, 10)) &&
+        (!('shareMedia' in data) || data.shareMedia is bool) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
     }
@@ -113,6 +120,20 @@ service cloud.firestore {
         isValidTimestamp(data.updatedAt);
     }
 
+    function isValidCustomQuestion(data) {
+      return data.userId is string && data.userId.size() <= 128 &&
+        isValidCategory(data.category) &&
+        data.text is string && data.text.size() >= 3 && data.text.size() <= 300 &&
+        isValidTimestamp(data.createdAt);
+    }
+
+    function isValidMutedAuthor(data) {
+      return data.userId is string && data.userId.size() <= 128 &&
+        data.mutedAuthorId is string && isValidId(data.mutedAuthorId) &&
+        data.mutedDisplayName is string && data.mutedDisplayName.size() >= 1 && data.mutedDisplayName.size() <= 60 &&
+        isValidTimestamp(data.createdAt);
+    }
+
     function isValidPublicStory(data) {
       return data.authorId is string && data.authorId.size() <= 128 &&
         data.authorDisplayName is string && data.authorDisplayName.size() >= 1 && data.authorDisplayName.size() <= 60 &&
@@ -125,6 +146,8 @@ service cloud.firestore {
         isValidCommentPolicy(data.commentPolicy) &&
         (!('title' in data) || (data.title is string && data.title.size() <= 120)) &&
         (!('mood' in data) || (data.mood is string && data.mood.size() <= 40)) &&
+        (!('mediaUrls' in data) || isValidUrlList(data.mediaUrls, 10)) &&
+        (!('mediaTypes' in data) || isValidStringList(data.mediaTypes, 10)) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
     }
@@ -135,6 +158,13 @@ service cloud.firestore {
         data.authorDisplayName is string && data.authorDisplayName.size() >= 1 && data.authorDisplayName.size() <= 60 &&
         data.body is string && data.body.size() >= 1 && data.body.size() <= 1500 &&
         data.visibility == 'PUBLIC' &&
+        isValidTimestamp(data.createdAt);
+    }
+
+    function isValidStoryReport(data) {
+      return data.storyId is string && isValidId(data.storyId) &&
+        data.reporterId is string && data.reporterId.size() <= 128 &&
+        data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 200 &&
         isValidTimestamp(data.createdAt);
     }
 
@@ -169,7 +199,7 @@ service cloud.firestore {
           incoming().userId == request.auth.uid &&
           incoming().reflectionCount == 0 &&
           incoming().keys().hasAll(['userId', 'questionId', 'questionText', 'category', 'body', 'visibility', 'commentPolicy', 'authorDisplayName', 'reflectionCount', 'createdAt', 'updatedAt']) &&
-          incoming().keys().hasOnly(['userId', 'questionId', 'questionText', 'category', 'title', 'body', 'mood', 'lifeStage', 'visibility', 'commentPolicy', 'authorDisplayName', 'mediaUris', 'mediaTypes', 'reflectionCount', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'questionId', 'questionText', 'category', 'title', 'body', 'mood', 'lifeStage', 'visibility', 'commentPolicy', 'authorDisplayName', 'mediaUris', 'mediaTypes', 'shareMedia', 'reflectionCount', 'createdAt', 'updatedAt']) &&
           isValidStory(incoming());
 
         allow update: if isOwner(userId) &&
@@ -181,7 +211,7 @@ service cloud.firestore {
           incoming().category == existing().category &&
           incoming().createdAt == existing().createdAt &&
           (
-            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'body', 'mood', 'lifeStage', 'visibility', 'commentPolicy', 'authorDisplayName', 'mediaUris', 'mediaTypes', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'body', 'mood', 'lifeStage', 'visibility', 'commentPolicy', 'authorDisplayName', 'mediaUris', 'mediaTypes', 'shareMedia', 'updatedAt']) ||
             incoming().diff(existing()).affectedKeys().hasOnly(['reflectionCount', 'updatedAt'])
           );
 
@@ -236,19 +266,53 @@ service cloud.firestore {
 
         allow delete: if isOwner(userId) && isValidId(milestoneId);
       }
+
+      // User-authored custom prompts (strictly owner-only)
+      match /custom_questions/{questionId} {
+        allow get: if isOwner(userId) && isValidId(questionId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(questionId) &&
+          incoming().userId == request.auth.uid &&
+          incoming().keys().hasAll(['userId', 'category', 'text', 'createdAt']) &&
+          incoming().keys().hasOnly(['userId', 'category', 'text', 'createdAt']) &&
+          isValidCustomQuestion(incoming());
+
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(questionId);
+      }
+
+      // Muted authors list for personal Sharing Wall filtering (strictly owner-only)
+      match /muted_authors/{authorId} {
+        allow get: if isOwner(userId) && isValidId(authorId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(authorId) &&
+          incoming().userId == request.auth.uid &&
+          incoming().mutedAuthorId == authorId &&
+          incoming().keys().hasAll(['userId', 'mutedAuthorId', 'mutedDisplayName', 'createdAt']) &&
+          incoming().keys().hasOnly(['userId', 'mutedAuthorId', 'mutedDisplayName', 'createdAt']) &&
+          isValidMutedAuthor(incoming());
+
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(authorId);
+      }
     }
 
-    // Optional Community Published Stories
+    // Optional Public Sharing Wall (read-only public access ONLY where visibility == 'PUBLIC')
+    // All writes strictly require authentication, schema validity, and ownership.
     match /public_stories/{storyId} {
-      allow get: if isSignedIn() && isValidId(storyId) && existing().visibility == 'PUBLIC';
-      allow list: if isSignedIn() && resource.data.visibility == 'PUBLIC';
+      allow get: if isValidId(storyId) && (resource == null || resource.data.visibility == 'PUBLIC');
+      allow list: if resource.data.visibility == 'PUBLIC';
 
       allow create: if isSignedIn() &&
         isValidId(storyId) &&
         incoming().authorId == request.auth.uid &&
         incoming().visibility == 'PUBLIC' &&
         incoming().keys().hasAll(['authorId', 'authorDisplayName', 'identityMode', 'questionId', 'questionText', 'category', 'body', 'visibility', 'commentPolicy', 'createdAt', 'updatedAt']) &&
-        incoming().keys().hasOnly(['authorId', 'authorDisplayName', 'identityMode', 'questionId', 'questionText', 'category', 'title', 'body', 'mood', 'visibility', 'commentPolicy', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['authorId', 'authorDisplayName', 'identityMode', 'questionId', 'questionText', 'category', 'title', 'body', 'mood', 'visibility', 'commentPolicy', 'mediaUrls', 'mediaTypes', 'createdAt', 'updatedAt']) &&
         isValidPublicStory(incoming());
 
       allow update: if isSignedIn() &&
@@ -260,14 +324,14 @@ service cloud.firestore {
         incoming().questionText == existing().questionText &&
         incoming().category == existing().category &&
         incoming().createdAt == existing().createdAt &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['authorDisplayName', 'identityMode', 'title', 'body', 'mood', 'commentPolicy', 'updatedAt']);
+        incoming().diff(existing()).affectedKeys().hasOnly(['authorDisplayName', 'identityMode', 'title', 'body', 'mood', 'commentPolicy', 'mediaUrls', 'mediaTypes', 'updatedAt']);
 
       allow delete: if isSignedIn() && isValidId(storyId) && existing().authorId == request.auth.uid;
 
-      // Comments governed by story author's commentPolicy
+      // Comments governed by story author's commentPolicy (read-only for web wall visitors)
       match /comments/{commentId} {
-        allow get: if isSignedIn() && isValidId(storyId) && isValidId(commentId) && existing().visibility == 'PUBLIC';
-        allow list: if isSignedIn() && resource.data.visibility == 'PUBLIC';
+        allow get: if isValidId(storyId) && isValidId(commentId) && existing().visibility == 'PUBLIC';
+        allow list: if resource.data.visibility == 'PUBLIC';
 
         allow create: if isSignedIn() &&
           isValidId(storyId) &&
@@ -293,6 +357,19 @@ service cloud.firestore {
             get(/databases/$(database)/documents/public_stories/$(storyId)).data.authorId == request.auth.uid
           );
       }
+    }
+
+    // Write-only moderation reports submitted by signed-in users
+    match /story_reports/{reportId} {
+      allow get, list, update, delete: if false;
+
+      allow create: if isSignedIn() &&
+        isValidId(reportId) &&
+        incoming().reporterId == request.auth.uid &&
+        incoming().keys().hasAll(['storyId', 'reporterId', 'reason', 'createdAt']) &&
+        incoming().keys().hasOnly(['storyId', 'reporterId', 'reason', 'createdAt']) &&
+        isValidStoryReport(incoming()) &&
+        exists(/databases/$(database)/documents/public_stories/$(incoming().storyId));
     }
   }
 }

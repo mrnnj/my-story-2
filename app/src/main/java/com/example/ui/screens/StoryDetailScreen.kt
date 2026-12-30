@@ -33,7 +33,9 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.PlayCircleOutline
+import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Spa
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -67,6 +69,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.data.model.CommentPolicy
 import com.example.data.model.PerspectiveTags
 import com.example.data.model.Reflection
 import com.example.data.model.Story
@@ -75,6 +78,8 @@ import com.example.data.model.StoryVisibility
 import com.example.data.model.SuggestedMoods
 import com.example.data.model.UiState
 import com.example.ui.components.CategoryBadge
+import com.example.ui.components.MediaViewerDialog
+import com.example.ui.components.ViewerMediaItem
 import com.example.ui.components.VisibilityBadge
 import com.example.ui.components.formatJournalDate
 import com.example.ui.theme.JournalTheme
@@ -102,6 +107,23 @@ fun StoryDetailScreen(
     var reflectionBody by remember { mutableStateOf("") }
     var perspectiveTag by remember { mutableStateOf(PerspectiveTags.first()) }
     var reflectionMood by remember { mutableStateOf("") }
+    var viewerIndex by remember { mutableStateOf<Int?>(null) }
+
+    viewerIndex?.let { startIdx ->
+        val items = remember(story.mediaUris, story.mediaTypes) {
+            story.mediaUris.mapIndexed { idx, uri ->
+                ViewerMediaItem(
+                    uriString = uri,
+                    isVideo = story.mediaTypes.getOrNull(idx) == "VIDEO"
+                )
+            }
+        }
+        MediaViewerDialog(
+            items = items,
+            initialIndex = startIdx,
+            onDismiss = { viewerIndex = null }
+        )
+    }
 
     if (showDeleteDialog) {
         AlertDialog(
@@ -261,20 +283,7 @@ fun StoryDetailScreen(
                                                 .size(116.dp)
                                                 .clip(RoundedCornerShape(14.dp))
                                                 .background(MaterialTheme.colorScheme.surfaceVariant)
-                                                .clickable {
-                                                    try {
-                                                        val intent = Intent(Intent.ACTION_VIEW).apply {
-                                                            setDataAndType(
-                                                                Uri.parse(uriStr),
-                                                                if (isVideo) "video/*" else "image/*"
-                                                            )
-                                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                                        }
-                                                        context.startActivity(intent)
-                                                    } catch (_: Exception) {
-                                                        // No external viewer available
-                                                    }
-                                                }
+                                                .clickable { viewerIndex = idx }
                                         ) {
                                             if (isVideo) {
                                                 Box(
@@ -331,6 +340,41 @@ fun StoryDetailScreen(
                                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                             )
                                         }
+                                    }
+                                }
+                            }
+                            if (visibility == StoryVisibility.PUBLIC) {
+                                val commentPolicy = CommentPolicy.fromRaw(story.commentPolicy)
+                                Spacer(modifier = Modifier.height(14.dp))
+                                HorizontalDivider(color = extra.hairline)
+                                Spacer(modifier = Modifier.height(12.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Public,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.secondary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = "Public as ${story.authorDisplayName} · ${commentPolicy.label}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    TextButton(
+                                        onClick = { onEditStory(story) },
+                                        modifier = Modifier.testTag("manage_story_privacy_button")
+                                    ) {
+                                        Text("Privacy")
                                     }
                                 }
                             }
@@ -398,12 +442,28 @@ fun StoryDetailScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = "Write how you feel today without replacing your original memory.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.weight(1f)
-                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Write how you feel today without replacing your original memory.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Lock,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = "Private — only you can read your reflections",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Button(
                                     onClick = { showComposer = !showComposer },

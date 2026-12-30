@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.data.questions.QuestionBank
 
 @Composable
 fun AuthScreen(
@@ -164,7 +165,7 @@ fun AuthScreen(
                 ) {
                     PhilosophyPill(
                         icon = Icons.Outlined.AutoStories,
-                        label = "512 Prompts",
+                        label = "${QuestionBank.totalCount} Prompts",
                         modifier = Modifier.weight(1f)
                     )
                     PhilosophyPill(

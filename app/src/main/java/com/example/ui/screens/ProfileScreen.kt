@@ -1,5 +1,12 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -23,9 +30,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.DeleteForever
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Widgets
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -35,26 +47,39 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import com.example.data.ReminderSettings
 import com.example.data.model.IdentityMode
 import com.example.data.model.JournalThemeId
 import com.example.data.model.Question
 import com.example.data.model.Story
 import com.example.data.model.UserProfile
+import com.example.reminder.ReminderFrequency
 import com.example.ui.theme.JournalTheme
 import com.example.ui.theme.themePreviewSwatches
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun ProfileScreen(
@@ -62,17 +87,137 @@ fun ProfileScreen(
     stories: List<Story>,
     dailyQuestion: Question,
     activeTheme: JournalThemeId,
+    reminderSettings: ReminderSettings = ReminderSettings(),
     isSaving: Boolean,
     fallbackName: String,
     onSelectTheme: (JournalThemeId) -> Unit,
     onSaveProfile: (IdentityMode, String, String, String, JournalThemeId) -> Unit,
+    onUpdateReminderSettings: (ReminderSettings) -> Unit = {},
+    onPrepareExport: (asJson: Boolean, onReady: (String) -> Unit) -> Unit = { _, _ -> },
+    onDeleteAccount: (onDeleted: () -> Unit) -> Unit = {},
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
     var identityMode by remember { mutableStateOf(IdentityMode.fromRaw(profile?.identityMode)) }
     var realName by remember { mutableStateOf(profile?.realName ?: fallbackName) }
     var penName by remember { mutableStateOf(profile?.penName.orEmpty()) }
     var bio by remember { mutableStateOf(profile?.bio.orEmpty()) }
+
+    var pendingExportContent by remember { mutableStateOf<String?>(null) }
+    var exportStatusNote by remember { mutableStateOf<String?>(null) }
+    var showDeleteAccountDialog by remember { mutableStateOf(false) }
+    var deleteConfirmInput by remember { mutableStateOf("") }
+    var reminderNotice by remember { mutableStateOf<String?>(null) }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            reminderNotice = null
+            onUpdateReminderSettings(reminderSettings.copy(enabled = true))
+        } else {
+            reminderNotice = "Allow notifications in system settings to receive gentle reminders."
+            onUpdateReminderSettings(reminderSettings.copy(enabled = false))
+        }
+    }
+
+    val writeExportToUri: (Uri, String) -> Unit = { uri, text ->
+        scope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openOutputStream(uri)?.use { stream ->
+                        stream.write(text.toByteArray(Charsets.UTF_8))
+                    } ?: error("Unable to open destination file")
+                }.isSuccess
+            }
+            exportStatusNote = if (saved) {
+                "Journal export saved safely to your chosen folder."
+            } else {
+                "Couldn't save the export file. Please try again."
+            }
+            pendingExportContent = null
+        }
+    }
+
+    val saveMarkdownLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/markdown")
+    ) { uri ->
+        val content = pendingExportContent
+        if (uri != null && content != null) writeExportToUri(uri, content) else pendingExportContent = null
+    }
+
+    val saveJsonLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        val content = pendingExportContent
+        if (uri != null && content != null) writeExportToUri(uri, content) else pendingExportContent = null
+    }
+
+    if (showDeleteAccountDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                showDeleteAccountDialog = false
+                deleteConfirmInput = ""
+            },
+            icon = {
+                Icon(
+                    imageVector = Icons.Outlined.DeleteForever,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error
+                )
+            },
+            title = { Text("Delete Account & Data?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "This permanently deletes your account, profile, all stories, reflections, milestones, custom prompts, any published posts on the Sharing Wall, and uploaded shared media. Consider exporting your journal first.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = deleteConfirmInput,
+                        onValueChange = { deleteConfirmInput = it },
+                        label = { Text("Type DELETE to confirm") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("delete_account_confirm_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !isSaving && deleteConfirmInput.trim() == "DELETE",
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    onClick = {
+                        showDeleteAccountDialog = false
+                        deleteConfirmInput = ""
+                        onDeleteAccount(onSignOut)
+                    },
+                    modifier = Modifier.testTag("confirm_delete_account_button")
+                ) {
+                    Text("Delete Forever")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteAccountDialog = false
+                        deleteConfirmInput = ""
+                    }
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
 
     LaunchedEffect(profile?.id, profile?.identityMode, profile?.realName, profile?.penName, profile?.bio) {
         if (profile != null) {
@@ -234,7 +379,7 @@ fun ProfileScreen(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Used only if you choose to publish a story to the Community.",
+                                text = "Used only if you choose to publish a story to the Sharing Wall.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -371,6 +516,184 @@ fun ProfileScreen(
                 }
             }
 
+            // Gentle Optional Writing Reminders
+            item {
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    shape = RoundedCornerShape(22.dp),
+                    border = BorderStroke(1.dp, extra.hairline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.NotificationsActive,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column {
+                                    Text(
+                                        text = "Gentle Writing Reminders",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "Optional quiet invitations — never streaks or guilt.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Switch(
+                                checked = reminderSettings.enabled,
+                                onCheckedChange = { enable ->
+                                    if (!enable) {
+                                        reminderNotice = null
+                                        onUpdateReminderSettings(reminderSettings.copy(enabled = false))
+                                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                        ContextCompat.checkSelfPermission(
+                                            context,
+                                            Manifest.permission.POST_NOTIFICATIONS
+                                        ) != PackageManager.PERMISSION_GRANTED
+                                    ) {
+                                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    } else {
+                                        reminderNotice = null
+                                        onUpdateReminderSettings(reminderSettings.copy(enabled = true))
+                                    }
+                                },
+                                modifier = Modifier.testTag("reminder_toggle_switch")
+                            )
+                        }
+
+                        AnimatedVisibility(visible = reminderSettings.enabled) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = "How often should we gently invite you?",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    ReminderFrequency.entries.forEach { freq ->
+                                        FilterChip(
+                                            selected = reminderSettings.frequency == freq,
+                                            onClick = {
+                                                onUpdateReminderSettings(
+                                                    reminderSettings.copy(enabled = true, frequency = freq)
+                                                )
+                                            },
+                                            label = { Text(freq.label) },
+                                            modifier = Modifier.testTag("reminder_freq_${freq.name.lowercase()}")
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        reminderNotice?.let { notice ->
+                            Text(
+                                text = notice,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Your Data & Export
+            item {
+                val dateStamp = remember {
+                    SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+                }
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    shape = RoundedCornerShape(22.dp),
+                    border = BorderStroke(1.dp, extra.hairline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Outlined.Download,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Your Data & Backups",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        Text(
+                            text = "Export your stories, reflections, milestones, and custom prompts anytime so your archive is always yours.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedButton(
+                                enabled = !isSaving,
+                                onClick = {
+                                    onPrepareExport(false) { content ->
+                                        pendingExportContent = content
+                                        saveMarkdownLauncher.launch("my-story-$dateStamp.md")
+                                    }
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("export_markdown_button")
+                            ) {
+                                Text("Markdown")
+                            }
+                            OutlinedButton(
+                                enabled = !isSaving,
+                                onClick = {
+                                    onPrepareExport(true) { content ->
+                                        pendingExportContent = content
+                                        saveJsonLauncher.launch("my-story-$dateStamp.json")
+                                    }
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("export_json_button")
+                            ) {
+                                Text("JSON Backup")
+                            }
+                        }
+                        exportStatusNote?.let { note ->
+                            Text(
+                                text = note,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.secondary
+                            )
+                        }
+                    }
+                }
+            }
+
             // Privacy Pledge
             item {
                 Surface(
@@ -425,6 +748,27 @@ fun ProfileScreen(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("Sign Out")
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                TextButton(
+                    enabled = !isSaving,
+                    onClick = { showDeleteAccountDialog = true },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("delete_account_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.DeleteForever,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Delete Account & All Data",
+                        color = MaterialTheme.colorScheme.error
+                    )
                 }
                 Spacer(modifier = Modifier.height(20.dp))
             }

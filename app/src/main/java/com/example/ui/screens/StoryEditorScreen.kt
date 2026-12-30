@@ -37,19 +37,23 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.PlayCircleOutline
 import androidx.compose.material.icons.outlined.Public
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -66,19 +70,30 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.data.model.CommentPolicy
+import com.example.data.model.IdentityMode
 import com.example.data.model.Question
 import com.example.data.model.Story
+import com.example.data.model.StoryDraft
 import com.example.data.model.StoryVisibility
 import com.example.data.model.SuggestedMoods
+import com.example.data.model.UploadProgressState
 import com.example.ui.components.CategoryBadge
+import com.example.ui.components.MediaViewerDialog
+import com.example.ui.components.ViewerMediaItem
 import com.example.ui.theme.JournalTheme
+import kotlinx.coroutines.delay
 
 @Composable
 fun StoryEditorScreen(
     question: Question,
     existingStory: Story?,
     isSaving: Boolean,
+    uploadProgress: UploadProgressState? = null,
     authorDisplayName: String,
+    authorIdentityMode: IdentityMode,
+    onLoadDraft: suspend (String) -> StoryDraft? = { null },
+    onSaveDraft: (StoryDraft) -> Unit = {},
+    onClearDraft: (String) -> Unit = {},
     onBack: () -> Unit,
     onSave: (
         title: String,
@@ -88,7 +103,8 @@ fun StoryEditorScreen(
         visibility: StoryVisibility,
         commentPolicy: CommentPolicy,
         mediaUris: List<String>,
-        mediaTypes: List<String>
+        mediaTypes: List<String>,
+        shareMedia: Boolean
     ) -> Unit
 ) {
     BackHandler { onBack() }
@@ -100,6 +116,39 @@ fun StoryEditorScreen(
     var body by remember { mutableStateOf(existingStory?.body.orEmpty()) }
     var mood by remember { mutableStateOf(existingStory?.mood.orEmpty()) }
     var lifeStage by remember { mutableStateOf(existingStory?.lifeStage.orEmpty()) }
+    var draftLoaded by remember { mutableStateOf(existingStory != null) }
+    var draftRestoredBanner by remember { mutableStateOf(false) }
+    var draftSavedHint by remember { mutableStateOf(false) }
+    var viewerIndex by remember { mutableStateOf<Int?>(null) }
+
+    LaunchedEffect(question.id, existingStory?.id) {
+        if (existingStory == null) {
+            val saved = onLoadDraft(question.id)
+            if (saved != null && saved.hasContent()) {
+                title = saved.title
+                body = saved.body
+                mood = saved.mood
+                lifeStage = saved.lifeStage
+                draftRestoredBanner = true
+            }
+        }
+        draftLoaded = true
+    }
+
+    LaunchedEffect(draftLoaded, title, body, mood, lifeStage) {
+        if (existingStory != null || !draftLoaded) return@LaunchedEffect
+        delay(650L)
+        val draft = StoryDraft(
+            questionId = question.id,
+            title = title,
+            body = body,
+            mood = mood,
+            lifeStage = lifeStage
+        )
+        onSaveDraft(draft)
+        draftSavedHint = draft.hasContent()
+    }
+
     var visibility by remember {
         mutableStateOf(
             if (existingStory != null) StoryVisibility.fromRaw(existingStory.visibility)
@@ -118,6 +167,150 @@ fun StoryEditorScreen(
     }
     val mediaTypes = remember {
         mutableStateListOf<String>().apply { addAll(existingStory?.mediaTypes.orEmpty()) }
+    }
+    var shareMedia by remember {
+        mutableStateOf(existingStory?.shareMedia ?: false)
+    }
+    var showPublishConfirmDialog by remember { mutableStateOf(false) }
+
+    viewerIndex?.let { startIdx ->
+        val viewerItems = remember(mediaUris.toList(), mediaTypes.toList()) {
+            mediaUris.mapIndexed { idx, uri ->
+                ViewerMediaItem(
+                    uriString = uri,
+                    isVideo = mediaTypes.getOrNull(idx) == "VIDEO"
+                )
+            }
+        }
+        MediaViewerDialog(
+            items = viewerItems,
+            initialIndex = startIdx,
+            onDismiss = { viewerIndex = null }
+        )
+    }
+
+    val wasAlreadyPublic = existingStory != null &&
+        StoryVisibility.fromRaw(existingStory.visibility) == StoryVisibility.PUBLIC
+
+    if (showPublishConfirmDialog) {
+        val displayTitle = title.trim().ifEmpty { "Untitled story" }
+        val itemCount = mediaUris.size
+        val mediaLabel = if (itemCount == 1) "photo or video" else "photos or videos"
+        val mediaStatus = when {
+            itemCount == 0 -> "Not shared publicly"
+            !shareMedia -> "Private — kept on your device"
+            else -> "Shared publicly ($itemCount)"
+        }
+        val mediaSummary = when {
+            itemCount == 0 -> "No media attached. Nothing will be shared."
+            !shareMedia -> "$itemCount attached $mediaLabel — stays on your device and will NOT be uploaded or included in the public post."
+            else -> "$itemCount attached $mediaLabel — will be uploaded to the Sharing Wall and removed automatically if you switch back to Private."
+        }
+        val commentsSummary = if (commentPolicy == CommentPolicy.ANYONE) {
+            "Open comments — signed-in readers may leave notes (you can turn this off anytime)."
+        } else {
+            "Comments off — readers cannot leave comments."
+        }
+
+        AlertDialog(
+            onDismissRequest = { showPublishConfirmDialog = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Outlined.Public,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.secondary
+                )
+            },
+            title = { Text("Confirm Public Sharing") },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Please review exactly what will become publicly readable before publishing:",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, extra.hairline),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            ConfirmSummaryRow(
+                                label = "STORY TITLE & QUESTION",
+                                value = displayTitle,
+                                detail = "“${question.text}”",
+                                detailItalic = true
+                            )
+                            HorizontalDivider(color = extra.hairline)
+                            ConfirmSummaryRow(
+                                label = "PUBLIC AUTHOR IDENTITY",
+                                value = "${authorIdentityMode.label} — $authorDisplayName",
+                                detail = "Your private account email and profile details are never exposed."
+                            )
+                            HorizontalDivider(color = extra.hairline)
+                            ConfirmSummaryRow(
+                                label = "VISIBILITY",
+                                value = "Public on Sharing Wall",
+                                detail = "Readable by others in the app and companion web wall. You can return it to Private anytime."
+                            )
+                            HorizontalDivider(color = extra.hairline)
+                            ConfirmSummaryRow(
+                                label = "COMMENTS",
+                                value = commentPolicy.label,
+                                detail = commentsSummary
+                            )
+                            HorizontalDivider(color = extra.hairline)
+                            ConfirmSummaryRow(
+                                label = "PHOTOS & VIDEOS",
+                                value = mediaStatus,
+                                detail = mediaSummary
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Reflections you add later in the Reflection Room always remain private.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showPublishConfirmDialog = false
+                        onSave(
+                            title,
+                            body,
+                            mood,
+                            lifeStage,
+                            visibility,
+                            commentPolicy,
+                            mediaUris.toList(),
+                            mediaTypes.toList(),
+                            shareMedia && mediaUris.isNotEmpty()
+                        )
+                    },
+                    modifier = Modifier.testTag("confirm_publish_button")
+                ) {
+                    Text("Publish Story")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showPublishConfirmDialog = false },
+                    modifier = Modifier.testTag("cancel_publish_button")
+                ) {
+                    Text("Keep Editing")
+                }
+            }
+        )
     }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
@@ -179,16 +372,21 @@ fun StoryEditorScreen(
 
                 Button(
                     onClick = {
-                        onSave(
-                            title,
-                            body,
-                            mood,
-                            lifeStage,
-                            visibility,
-                            commentPolicy,
-                            mediaUris.toList(),
-                            mediaTypes.toList()
-                        )
+                        if (visibility == StoryVisibility.PUBLIC && !wasAlreadyPublic) {
+                            showPublishConfirmDialog = true
+                        } else {
+                            onSave(
+                                title,
+                                body,
+                                mood,
+                                lifeStage,
+                                visibility,
+                                commentPolicy,
+                                mediaUris.toList(),
+                                mediaTypes.toList(),
+                                visibility == StoryVisibility.PUBLIC && shareMedia && mediaUris.isNotEmpty()
+                            )
+                        }
                     },
                     enabled = !isSaving && body.isNotBlank(),
                     shape = RoundedCornerShape(14.dp),
@@ -203,12 +401,41 @@ fun StoryEditorScreen(
                             color = MaterialTheme.colorScheme.onPrimary
                         )
                     } else {
-                        Text("Preserve")
+                        Text(if (visibility == StoryVisibility.PUBLIC && !wasAlreadyPublic) "Review & Publish" else "Preserve")
                     }
                 }
             }
 
             HorizontalDivider(color = extra.hairline)
+
+            AnimatedVisibility(visible = uploadProgress != null) {
+                uploadProgress?.let { prog ->
+                    val pct = (prog.fraction * 100f).toInt().coerceIn(0, 100)
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("upload_progress_banner")
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "Uploading media ${prog.current} of ${prog.total} · $pct%",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                            LinearProgressIndicator(
+                                progress = { prog.fraction.coerceIn(0f, 1f) },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                }
+            }
 
             Column(
                 modifier = Modifier
@@ -220,6 +447,43 @@ fun StoryEditorScreen(
                     .padding(horizontal = 20.dp, vertical = 18.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
+                AnimatedVisibility(visible = draftRestoredBanner) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("draft_restored_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Unfinished draft restored",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                            TextButton(
+                                onClick = {
+                                    title = ""
+                                    body = ""
+                                    mood = ""
+                                    lifeStage = ""
+                                    draftRestoredBanner = false
+                                    draftSavedHint = false
+                                    onClearDraft(question.id)
+                                },
+                                modifier = Modifier.testTag("discard_draft_button")
+                            ) {
+                                Text("Discard")
+                            }
+                        }
+                    }
+                }
                 // Prompt card
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
@@ -277,8 +541,13 @@ fun StoryEditorScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
+                    val wordCount = body.trim().split(Regex("\\s+")).count { it.isNotBlank() }
+                    val leftLabel = buildString {
+                        append("$wordCount words")
+                        if (existingStory == null && draftSavedHint) append(" · Draft saved")
+                    }
                     Text(
-                        text = "${body.trim().split(Regex("\\s+")).count { it.isNotBlank() }} words",
+                        text = leftLabel,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -348,7 +617,7 @@ fun StoryEditorScreen(
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = "Stored privately on your device using Android Photo Picker.",
+                                    text = "Private on your device by default. Only uploaded if you opt in below (max 25 MB each).",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -384,6 +653,7 @@ fun StoryEditorScreen(
                                             .size(88.dp)
                                             .clip(RoundedCornerShape(12.dp))
                                             .background(MaterialTheme.colorScheme.surfaceVariant)
+                                            .clickable { viewerIndex = idx }
                                     ) {
                                         if (isVideo) {
                                             Box(
@@ -463,7 +733,7 @@ fun StoryEditorScreen(
                                 Column {
                                     Text(
                                         text = if (visibility == StoryVisibility.PUBLIC) {
-                                            "Publish to Community"
+                                            "Share on Sharing Wall"
                                         } else {
                                             "Private Entry (Default)"
                                         },
@@ -472,7 +742,7 @@ fun StoryEditorScreen(
                                     )
                                     Text(
                                         text = if (visibility == StoryVisibility.PUBLIC) {
-                                            "Visible in Community as “$authorDisplayName”"
+                                            "Readable on the public wall as “$authorDisplayName”"
                                         } else {
                                             "Only you can read this story."
                                         },
@@ -484,6 +754,11 @@ fun StoryEditorScreen(
                             Switch(
                                 checked = visibility == StoryVisibility.PUBLIC,
                                 onCheckedChange = { isPub ->
+                                    if (isPub && visibility != StoryVisibility.PUBLIC) {
+                                        // Always default comments AND media sharing to off when opting into sharing.
+                                        commentPolicy = CommentPolicy.NOBODY
+                                        shareMedia = false
+                                    }
                                     visibility = if (isPub) StoryVisibility.PUBLIC else StoryVisibility.PRIVATE
                                 },
                                 modifier = Modifier.testTag("publish_visibility_switch")
@@ -495,7 +770,52 @@ fun StoryEditorScreen(
                                 HorizontalDivider(color = extra.hairline)
                                 Spacer(modifier = Modifier.height(12.dp))
                                 Text(
-                                    text = "Who can comment on this story?",
+                                    text = "Public identity: ${authorIdentityMode.label} (“$authorDisplayName”)",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = "Your private account email is never shown.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (mediaUris.isNotEmpty()) {
+                                    Spacer(modifier = Modifier.height(12.dp))
+                                    HorizontalDivider(color = extra.hairline)
+                                    Spacer(modifier = Modifier.height(12.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Also share attached photos & videos",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = if (shareMedia) {
+                                                    "${mediaUris.size} ${if (mediaUris.size == 1) "item" else "items"} will be uploaded to the Sharing Wall and deleted if you unpublish."
+                                                } else {
+                                                    "Off by default — your media stays private on your device."
+                                                },
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Switch(
+                                            checked = shareMedia,
+                                            onCheckedChange = { shareMedia = it },
+                                            modifier = Modifier.testTag("share_media_switch")
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(12.dp))
+                                HorizontalDivider(color = extra.hairline)
+                                Spacer(modifier = Modifier.height(12.dp))
+                                Text(
+                                    text = "Who can comment on this story? (Off by default)",
                                     style = MaterialTheme.typography.titleSmall,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
@@ -510,6 +830,12 @@ fun StoryEditorScreen(
                                         )
                                     }
                                 }
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Text(
+                                    text = "You can turn comments off, stop sharing media, or switch this story back to Private anytime.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                         }
                     }
@@ -518,5 +844,35 @@ fun StoryEditorScreen(
                 Spacer(modifier = Modifier.height(24.dp))
             }
         }
+    }
+}
+
+@Composable
+private fun ConfirmSummaryRow(
+    label: String,
+    value: String,
+    detail: String,
+    detailItalic: Boolean = false
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.primary
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Text(
+            text = detail,
+            style = if (detailItalic) {
+                MaterialTheme.typography.bodySmall.copy(fontStyle = FontStyle.Italic)
+            } else {
+                MaterialTheme.typography.bodySmall
+            },
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }

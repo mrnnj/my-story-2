@@ -3,9 +3,11 @@ package com.example.data
 import android.content.Context
 import com.example.R
 import com.example.data.model.CommentPolicy
+import com.example.data.model.CustomQuestion
 import com.example.data.model.IdentityMode
 import com.example.data.model.JournalThemeId
 import com.example.data.model.Milestone
+import com.example.data.model.MutedAuthor
 import com.example.data.model.PublicStory
 import com.example.data.model.Question
 import com.example.data.model.Reflection
@@ -16,6 +18,7 @@ import com.example.data.model.StoryVisibility
 import com.example.data.model.UserProfile
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseAuthRecentLoginRequiredException
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
@@ -32,12 +35,14 @@ import kotlinx.coroutines.tasks.await
 
 class StoryRepository(
     private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth = Firebase.auth
+    private val auth: FirebaseAuth = Firebase.auth,
+    private val mediaUploader: StoryMediaUploader? = null
 ) {
     constructor(context: Context) : this(
-        FirebaseFirestore.getInstance(
+        db = FirebaseFirestore.getInstance(
             context.applicationContext.getString(R.string.firestore_database_id)
-        )
+        ),
+        mediaUploader = StoryMediaUploader(context.applicationContext)
     )
 
     private fun requireUserId(): String {
@@ -217,7 +222,9 @@ class StoryRepository(
         authorDisplayName: String,
         identityMode: IdentityMode,
         mediaUris: List<String>,
-        mediaTypes: List<String>
+        mediaTypes: List<String>,
+        shareMedia: Boolean = false,
+        onUploadProgress: ((current: Int, total: Int, fraction: Float) -> Unit)? = null
     ): Result<String> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sign in required."))
         var path = "users/$uid/stories"
@@ -232,9 +239,42 @@ class StoryRepository(
             val cleanAuthor = authorDisplayName.trim().ifEmpty { "Storyteller" }.take(60)
             val safeUris = mediaUris.take(10).map { it.take(500) }
             val safeTypes = mediaTypes.take(10).map { it.take(20) }
+            val shouldShareMedia = visibility == StoryVisibility.PUBLIC && shareMedia && safeUris.isNotEmpty()
 
             val storyRef = db.collection("users").document(uid).collection("stories").document()
             path = storyRef.path
+
+            val publicMedia = if (shouldShareMedia) {
+                val uploader = mediaUploader
+                    ?: return Result.failure(IllegalStateException("Media uploader unavailable."))
+                val uploadRes = uploader.uploadOptInMedia(
+                    userId = uid,
+                    storyId = storyRef.id,
+                    mediaUris = safeUris,
+                    mediaTypes = safeTypes,
+                    onProgress = onUploadProgress
+                )
+                uploadRes.getOrElse { return Result.failure(it) }
+            } else {
+                UploadedMediaResult(emptyList(), emptyList())
+            }
+
+            if (visibility == StoryVisibility.PUBLIC) {
+                publishMirror(
+                    storyId = storyRef.id,
+                    uid = uid,
+                    question = question,
+                    title = cleanTitle,
+                    body = cleanBody,
+                    mood = cleanMood,
+                    commentPolicy = commentPolicy,
+                    authorDisplayName = cleanAuthor,
+                    identityMode = identityMode,
+                    mediaUrls = publicMedia.urls,
+                    mediaTypes = publicMedia.types,
+                    isNew = true
+                )
+            }
 
             val payload = buildMap<String, Any> {
                 put("userId", uid)
@@ -250,26 +290,12 @@ class StoryRepository(
                 put("authorDisplayName", cleanAuthor)
                 put("mediaUris", safeUris)
                 put("mediaTypes", safeTypes)
+                put("shareMedia", shouldShareMedia)
                 put("reflectionCount", 0L)
                 put("createdAt", FieldValue.serverTimestamp())
                 put("updatedAt", FieldValue.serverTimestamp())
             }
             storyRef.set(payload).await()
-
-            if (visibility == StoryVisibility.PUBLIC) {
-                publishMirror(
-                    storyId = storyRef.id,
-                    uid = uid,
-                    question = question,
-                    title = cleanTitle,
-                    body = cleanBody,
-                    mood = cleanMood,
-                    commentPolicy = commentPolicy,
-                    authorDisplayName = cleanAuthor,
-                    identityMode = identityMode,
-                    isNew = true
-                )
-            }
             Result.success(storyRef.id)
         } catch (e: CancellationException) {
             throw e
@@ -290,7 +316,9 @@ class StoryRepository(
         authorDisplayName: String,
         identityMode: IdentityMode,
         mediaUris: List<String>,
-        mediaTypes: List<String>
+        mediaTypes: List<String>,
+        shareMedia: Boolean = false,
+        onUploadProgress: ((current: Int, total: Int, fraction: Float) -> Unit)? = null
     ): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sign in required."))
         val storyId = existing.id
@@ -307,6 +335,57 @@ class StoryRepository(
             val cleanAuthor = authorDisplayName.trim().ifEmpty { "Storyteller" }.take(60)
             val safeUris = mediaUris.take(10).map { it.take(500) }
             val safeTypes = mediaTypes.take(10).map { it.take(20) }
+            val shouldShareMedia = visibility == StoryVisibility.PUBLIC && shareMedia && safeUris.isNotEmpty()
+
+            val question = Question(
+                id = existing.questionId,
+                category = StoryCategory.fromRaw(existing.category),
+                text = existing.questionText
+            )
+            if (visibility == StoryVisibility.PUBLIC) {
+                val pubRef = db.collection("public_stories").document(storyId)
+                val pubSnap = pubRef.get().await()
+                val existingPublicUrls = (pubSnap.get("mediaUrls") as? List<*>)
+                    ?.filterIsInstance<String>()
+                    .orEmpty()
+
+                val publicMedia = if (shouldShareMedia) {
+                    val uploader = mediaUploader
+                        ?: return Result.failure(IllegalStateException("Media uploader unavailable."))
+                    val uploadRes = uploader.uploadOptInMedia(
+                        userId = uid,
+                        storyId = storyId,
+                        mediaUris = safeUris,
+                        mediaTypes = safeTypes,
+                        existingUrls = existingPublicUrls,
+                        onProgress = onUploadProgress
+                    )
+                    uploadRes.getOrElse { return Result.failure(it) }
+                } else {
+                    if (existingPublicUrls.isNotEmpty()) {
+                        mediaUploader?.deleteStoryMedia(uid, storyId)
+                    }
+                    UploadedMediaResult(emptyList(), emptyList())
+                }
+
+                publishMirror(
+                    storyId = storyId,
+                    uid = uid,
+                    question = question,
+                    title = cleanTitle,
+                    body = cleanBody,
+                    mood = cleanMood,
+                    commentPolicy = commentPolicy,
+                    authorDisplayName = cleanAuthor,
+                    identityMode = identityMode,
+                    mediaUrls = publicMedia.urls,
+                    mediaTypes = publicMedia.types,
+                    isNew = !pubSnap.exists()
+                )
+            } else {
+                removePublicMirror(storyId)
+                mediaUploader?.deleteStoryMedia(uid, storyId)
+            }
 
             val updates = mapOf(
                 "title" to cleanTitle,
@@ -318,35 +397,13 @@ class StoryRepository(
                 "authorDisplayName" to cleanAuthor,
                 "mediaUris" to safeUris,
                 "mediaTypes" to safeTypes,
+                "shareMedia" to shouldShareMedia,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             db.collection("users").document(uid).collection("stories").document(storyId)
                 .update(updates)
                 .await()
 
-            val question = Question(
-                id = existing.questionId,
-                category = StoryCategory.fromRaw(existing.category),
-                text = existing.questionText
-            )
-            if (visibility == StoryVisibility.PUBLIC) {
-                val pubRef = db.collection("public_stories").document(storyId)
-                val pubSnap = pubRef.get().await()
-                publishMirror(
-                    storyId = storyId,
-                    uid = uid,
-                    question = question,
-                    title = cleanTitle,
-                    body = cleanBody,
-                    mood = cleanMood,
-                    commentPolicy = commentPolicy,
-                    authorDisplayName = cleanAuthor,
-                    identityMode = identityMode,
-                    isNew = !pubSnap.exists()
-                )
-            } else {
-                removePublicMirror(storyId)
-            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -362,6 +419,7 @@ class StoryRepository(
         return try {
             require(storyId.isNotBlank()) { "Story ID missing." }
             removePublicMirror(storyId)
+            mediaUploader?.deleteStoryMedia(uid, storyId)
             db.collection("users").document(uid).collection("stories").document(storyId)
                 .delete()
                 .await()
@@ -384,6 +442,8 @@ class StoryRepository(
         commentPolicy: CommentPolicy,
         authorDisplayName: String,
         identityMode: IdentityMode,
+        mediaUrls: List<String>,
+        mediaTypes: List<String>,
         isNew: Boolean
     ) {
         val pubRef = db.collection("public_stories").document(storyId)
@@ -400,6 +460,8 @@ class StoryRepository(
                 if (mood.isNotEmpty()) put("mood", mood)
                 put("visibility", StoryVisibility.PUBLIC.name)
                 put("commentPolicy", commentPolicy.name)
+                put("mediaUrls", mediaUrls)
+                put("mediaTypes", mediaTypes)
                 put("createdAt", FieldValue.serverTimestamp())
                 put("updatedAt", FieldValue.serverTimestamp())
             }
@@ -412,6 +474,8 @@ class StoryRepository(
                 "body" to body,
                 "mood" to mood,
                 "commentPolicy" to commentPolicy.name,
+                "mediaUrls" to mediaUrls,
+                "mediaTypes" to mediaTypes,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             pubRef.update(updates).await()
@@ -681,6 +745,313 @@ class StoryRepository(
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
+        }
+    }
+
+    suspend fun reportPublicStory(storyId: String, reason: String): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sign in required."))
+        var path = "story_reports"
+        return try {
+            val cleanReason = reason.trim().take(200)
+            require(storyId.isNotBlank() && cleanReason.isNotEmpty()) {
+                "Please choose a reason for your report."
+            }
+            val reportRef = db.collection("story_reports").document()
+            path = reportRef.path
+            val payload = mapOf(
+                "storyId" to storyId,
+                "reporterId" to uid,
+                "reason" to cleanReason,
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+            reportRef.set(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- Quick Sharing Wall Author Controls ---
+
+    suspend fun quickUnpublishStory(storyId: String): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sign in required."))
+        val path = "users/$uid/stories/$storyId"
+        return try {
+            removePublicMirror(storyId)
+            mediaUploader?.deleteStoryMedia(uid, storyId)
+            db.collection("users").document(uid).collection("stories").document(storyId)
+                .update(
+                    mapOf(
+                        "visibility" to StoryVisibility.PRIVATE.name,
+                        "commentPolicy" to CommentPolicy.NOBODY.name,
+                        "shareMedia" to false,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun quickToggleComments(storyId: String, allowComments: Boolean): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sign in required."))
+        val policy = if (allowComments) CommentPolicy.ANYONE.name else CommentPolicy.NOBODY.name
+        val path = "public_stories/$storyId"
+        return try {
+            db.collection("public_stories").document(storyId)
+                .update(
+                    mapOf(
+                        "commentPolicy" to policy,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            runCatching {
+                db.collection("users").document(uid).collection("stories").document(storyId)
+                    .update(
+                        mapOf(
+                            "commentPolicy" to policy,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    .await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- Custom Prompts ---
+
+    fun observeCustomQuestions(userId: String): Flow<List<CustomQuestion>> = flow {
+        val path = "users/$userId/custom_questions"
+        emitAll(
+            db.collection("users").document(userId).collection("custom_questions")
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(CustomQuestion::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt?.seconds ?: 0L }
+                }
+                .catch { error ->
+                    val fsError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsError == null && error is CancellationException) throw error
+                    if (auth.currentUser?.uid == userId) {
+                        handleFirestoreError(fsError ?: error, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    suspend fun addCustomQuestion(category: StoryCategory, text: String): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sign in required."))
+        var path = "users/$uid/custom_questions"
+        return try {
+            val clean = text.trim().take(300)
+            require(clean.length >= 3) { "Write a prompt of at least 3 characters." }
+            val ref = db.collection("users").document(uid).collection("custom_questions").document()
+            path = ref.path
+            val payload = mapOf(
+                "userId" to uid,
+                "category" to category.name,
+                "text" to clean,
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+            ref.set(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteCustomQuestion(questionId: String): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sign in required."))
+        val docId = questionId.removePrefix("custom_")
+        val path = "users/$uid/custom_questions/$docId"
+        return try {
+            db.collection("users").document(uid).collection("custom_questions").document(docId)
+                .delete()
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- Muted Authors (personal Sharing Wall filter) ---
+
+    fun observeMutedAuthors(userId: String): Flow<List<MutedAuthor>> = flow {
+        val path = "users/$userId/muted_authors"
+        emitAll(
+            db.collection("users").document(userId).collection("muted_authors")
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(MutedAuthor::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt?.seconds ?: 0L }
+                }
+                .catch { error ->
+                    val fsError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsError == null && error is CancellationException) throw error
+                    if (auth.currentUser?.uid == userId) {
+                        handleFirestoreError(fsError ?: error, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    suspend fun muteAuthor(authorId: String, displayName: String): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sign in required."))
+        if (authorId.isBlank() || authorId == uid) {
+            return Result.failure(IllegalArgumentException("Cannot mute this author."))
+        }
+        val path = "users/$uid/muted_authors/$authorId"
+        return try {
+            val cleanName = displayName.trim().ifEmpty { "Storyteller" }.take(60)
+            db.collection("users").document(uid).collection("muted_authors").document(authorId)
+                .set(
+                    mapOf(
+                        "userId" to uid,
+                        "mutedAuthorId" to authorId,
+                        "mutedDisplayName" to cleanName,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun unmuteAuthor(authorId: String): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sign in required."))
+        val path = "users/$uid/muted_authors/$authorId"
+        return try {
+            db.collection("users").document(uid).collection("muted_authors").document(authorId)
+                .delete()
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- Export & Account Deletion ---
+
+    suspend fun buildExportPayload(
+        userId: String,
+        profile: UserProfile?,
+        stories: List<Story>,
+        milestones: List<Milestone>,
+        customQuestions: List<CustomQuestion>
+    ): Result<JournalExportPayload> {
+        return try {
+            requireUserId()
+            val reflectionsByStory = mutableMapOf<String, List<Reflection>>()
+            stories.forEach { story ->
+                val refsSnap = db.collection("users").document(userId)
+                    .collection("stories").document(story.id)
+                    .collection("reflections")
+                    .get()
+                    .await()
+                reflectionsByStory[story.id] = refsSnap
+                    .toObjects(Reflection::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedBy { it.createdAt?.seconds ?: Long.MAX_VALUE }
+            }
+            Result.success(
+                JournalExportPayload(
+                    profile = profile,
+                    stories = stories,
+                    reflectionsByStory = reflectionsByStory,
+                    milestones = milestones,
+                    customQuestions = customQuestions
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteAllUserDataAndAccount(): Result<Unit> {
+        val user = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in required."))
+        val uid = user.uid
+        return try {
+            val storiesSnap = db.collection("users").document(uid).collection("stories").get().await()
+            for (storyDoc in storiesSnap.documents) {
+                val sid = storyDoc.id
+                // Delete reflections inside story
+                val refsSnap = storyDoc.reference.collection("reflections").get().await()
+                refsSnap.documents.forEach { runCatching { it.reference.delete().await() } }
+
+                // Clean up public mirror, comments on it, and shared Storage media
+                val pubRef = db.collection("public_stories").document(sid)
+                val pubSnap = runCatching { pubRef.get().await() }.getOrNull()
+                if (pubSnap != null && pubSnap.exists() && pubSnap.getString("authorId") == uid) {
+                    val commentsSnap = runCatching { pubRef.collection("comments").get().await() }.getOrNull()
+                    commentsSnap?.documents?.forEach { runCatching { it.reference.delete().await() } }
+                    runCatching { pubRef.delete().await() }
+                }
+                mediaUploader?.deleteStoryMedia(uid, sid)
+                storyDoc.reference.delete().await()
+            }
+
+            // Delete milestones, custom prompts, and muted authors
+            val milestonesSnap = db.collection("users").document(uid).collection("milestones").get().await()
+            milestonesSnap.documents.forEach { runCatching { it.reference.delete().await() } }
+
+            val customSnap = db.collection("users").document(uid).collection("custom_questions").get().await()
+            customSnap.documents.forEach { runCatching { it.reference.delete().await() } }
+
+            val mutedSnap = db.collection("users").document(uid).collection("muted_authors").get().await()
+            mutedSnap.documents.forEach { runCatching { it.reference.delete().await() } }
+
+            // Delete user profile
+            runCatching { db.collection("users").document(uid).delete().await() }
+
+            // Finally delete Firebase Auth account
+            user.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: FirebaseAuthRecentLoginRequiredException) {
+            Result.failure(
+                IllegalStateException(
+                    "For security, please sign out, sign back in with Google, and tap Delete Account again."
+                )
+            )
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException(e.localizedMessage ?: "Couldn't delete account right now.", e))
         }
     }
 }

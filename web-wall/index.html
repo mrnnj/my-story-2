@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>My Story — Sharing Wall</title>
+  <meta
+    name="description"
+    content="A quiet web reading room where people voluntarily share answers to meaningful questions from My Story."
+  />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500;1,600&family=Lora:ital,wght@0,400;0,500;1,400&family=Plus+Jakarta+Sans:wght@400;500;600&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <p class="eyebrow">ONE QUESTION &middot; MANY VOICES</p>
+      <h1 class="site-title">My Story Sharing Wall</h1>
+      <p class="site-subtitle">
+        A quiet reading room of stories people voluntarily chose to share.
+        No likes, follower counts, or competition — just honest perspectives side by side.
+      </p>
+    </div>
+  </header>
+
+  <main class="container main-content">
+    <section id="setup-banner" class="notice-banner setup-banner hidden" role="status">
+      <h2>Connect your Firebase Web App to go live</h2>
+      <p>
+        Open <code>web-wall/firebase-config.js</code> and paste the
+        <code>apiKey</code> and <code>appId</code> from your Firebase Console
+        (Project settings &rarr; Your apps &rarr; Web app), then run
+        <code>firebase deploy --only hosting</code>.
+      </p>
+    </section>
+
+    <section class="controls" aria-label="Filter shared stories">
+      <div class="controls-top">
+        <label class="search-field" for="search-input">
+          <span class="sr-only">Search questions, stories, or authors</span>
+          <input
+            id="search-input"
+            type="search"
+            placeholder="Search questions, stories, or authors..."
+            autocomplete="off"
+          />
+        </label>
+
+        <div class="segmented" role="group" aria-label="View mode">
+          <button
+            type="button"
+            id="mode-question"
+            class="seg-btn active"
+            aria-pressed="true"
+          >
+            By Question
+          </button>
+          <button
+            type="button"
+            id="mode-latest"
+            class="seg-btn"
+            aria-pressed="false"
+          >
+            Latest
+          </button>
+        </div>
+      </div>
+
+      <div id="category-chips" class="chip-row" role="group" aria-label="Categories"></div>
+    </section>
+
+    <section id="wall-status" class="status-area hidden" aria-live="polite"></section>
+    <section id="wall-grid" class="card-grid" aria-label="Shared stories"></section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <p>
+        My Story &mdash; Your life. Your stories. Your choice.
+        Entries are private by default in the Android app and appear here only when an author chooses to publish.
+      </p>
+    </div>
+  </footer>
+
+  <dialog id="question-dialog" class="story-dialog" aria-labelledby="dialog-question-title">
+    <div class="dialog-header">
+      <div class="dialog-meta">
+        <span id="dialog-category-badge" class="category-badge"></span>
+        <span id="dialog-count" class="count-pill"></span>
+      </div>
+      <div class="dialog-header-actions">
+        <button type="button" id="copy-link-btn" class="btn-outline">Copy link</button>
+        <button type="button" id="close-dialog-btn" class="btn-icon" aria-label="Close">
+          &times;
+        </button>
+      </div>
+    </div>
+
+    <h2 id="dialog-question-title" class="dialog-question"></h2>
+    <p class="dialog-caption">
+      Read how different people answered this question. Photos and videos appear only when an author explicitly chose to share them.
+    </p>
+
+    <div id="dialog-responses" class="dialog-responses"></div>
+  </dialog>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

@@ -29,8 +29,9 @@ import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.CommentsDisabled
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Flag
-import androidx.compose.material.icons.outlined.Public
+import androidx.compose.material.icons.outlined.OutlinedFlag
 import androidx.compose.material.icons.outlined.Send
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -57,6 +58,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.input.KeyboardType
@@ -64,6 +66,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.model.CommentPolicy
 import com.example.data.model.Milestone
 import com.example.data.model.PublicStory
+import com.example.data.model.Question
 import com.example.data.model.Story
 import com.example.data.model.StoryCategory
 import com.example.data.model.StoryComment
@@ -77,30 +80,22 @@ import java.util.Calendar
 
 private enum class TimelineTab(val label: String) {
     STORIES("My Stories"),
-    TIMELINE("Milestones"),
-    COMMUNITY("Community")
+    TIMELINE("Milestones")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TimelineScreen(
-    currentUserId: String,
     storiesState: UiState<List<Story>>,
     milestonesState: UiState<List<Milestone>>,
-    publicStoriesState: UiState<List<PublicStory>>,
-    commentsState: UiState<List<StoryComment>>,
     isSaving: Boolean,
     onOpenStory: (Story) -> Unit,
     onAddMilestone: (title: String, note: String, year: Int, month: Int, category: StoryCategory, onDone: () -> Unit) -> Unit,
     onDeleteMilestone: (String) -> Unit,
-    onSelectPublicStory: (String?) -> Unit,
-    onAddComment: (storyId: String, body: String, onDone: () -> Unit) -> Unit,
-    onDeleteComment: (storyId: String, commentId: String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var activeTab by remember { mutableStateOf(TimelineTab.STORIES) }
     var showMilestoneDialog by remember { mutableStateOf(false) }
-    var selectedPublicStory by remember { mutableStateOf<PublicStory?>(null) }
 
     val extra = JournalTheme.extra
 
@@ -116,170 +111,7 @@ fun TimelineScreen(
         )
     }
 
-    selectedPublicStory?.let { pub ->
-        val canComment = CommentPolicy.fromRaw(pub.commentPolicy) == CommentPolicy.ANYONE || pub.authorId == currentUserId
-        var commentText by remember(pub.id) { mutableStateOf("") }
 
-        ModalBottomSheet(
-            onDismissRequest = {
-                selectedPublicStory = null
-                onSelectPublicStory(null)
-            },
-            containerColor = MaterialTheme.colorScheme.surface
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    CategoryBadge(category = StoryCategory.fromRaw(pub.category))
-                    Text(
-                        text = pub.authorDisplayName,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-
-                if (pub.title.isNotBlank()) {
-                    Text(
-                        text = pub.title,
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-
-                Text(
-                    text = "“${pub.questionText}”",
-                    style = MaterialTheme.typography.bodySmall.copy(fontStyle = FontStyle.Italic),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                Text(
-                    text = pub.body,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-
-                Text(
-                    text = formatJournalDate(pub.createdAt),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                HorizontalDivider(color = extra.hairline)
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = if (canComment) Icons.Outlined.ChatBubbleOutline else Icons.Outlined.CommentsDisabled,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = if (canComment) "Reader Notes" else "Author has turned off comments",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-
-                when (commentsState) {
-                    is UiState.Loading -> {
-                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                    }
-                    is UiState.Error -> {
-                        Text(commentsState.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                    }
-                    is UiState.Success -> {
-                        val list = commentsState.data
-                        if (list.isEmpty()) {
-                            Text(
-                                text = "No notes yet.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        } else {
-                            list.forEach { comment ->
-                                Surface(
-                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(12.dp),
-                                        verticalAlignment = Alignment.Top
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = comment.authorDisplayName,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.primary
-                                            )
-                                            Spacer(modifier = Modifier.height(2.dp))
-                                            Text(
-                                                text = comment.body,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = MaterialTheme.colorScheme.onSurface
-                                            )
-                                        }
-                                        if (comment.authorId == currentUserId || pub.authorId == currentUserId) {
-                                            IconButton(
-                                                onClick = { onDeleteComment(pub.id, comment.id) }
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Outlined.DeleteOutline,
-                                                    contentDescription = "Remove note",
-                                                    modifier = Modifier.size(18.dp),
-                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if (canComment) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedTextField(
-                            value = commentText,
-                            onValueChange = { if (it.length <= 1500) commentText = it },
-                            placeholder = { Text("Leave a gentle note...") },
-                            singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.weight(1f)
-                        )
-                        IconButton(
-                            onClick = {
-                                val text = commentText
-                                onAddComment(pub.id, text) { commentText = "" }
-                            },
-                            enabled = !isSaving && commentText.isNotBlank()
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Send,
-                                contentDescription = "Send note",
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
 
     Box(modifier = modifier.fillMaxSize()) {
         Column(
@@ -449,120 +281,6 @@ fun TimelineScreen(
                                                         contentDescription = "Remove milestone",
                                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                                         modifier = Modifier.size(18.dp)
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    TimelineTab.COMMUNITY -> {
-                        item {
-                            Surface(
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Public,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.secondary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(10.dp))
-                                    Text(
-                                        text = "No likes, follower counts, or competition — only stories people chose to share.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                        }
-                        when (publicStoriesState) {
-                            is UiState.Loading -> item { CenterSpinner() }
-                            is UiState.Error -> item { ErrorNotice(publicStoriesState.message) }
-                            is UiState.Success -> {
-                                val pubs = publicStoriesState.data
-                                if (pubs.isEmpty()) {
-                                    item {
-                                        EmptyCard(
-                                            "A quiet reading room",
-                                            "When you choose to publish a story from the editor, it appears here under your real name, pen name, or anonymously."
-                                        )
-                                    }
-                                } else {
-                                    items(pubs, key = { it.id }) { pub ->
-                                        val cat = StoryCategory.fromRaw(pub.category)
-                                        val openComments = CommentPolicy.fromRaw(pub.commentPolicy) == CommentPolicy.ANYONE
-                                        Surface(
-                                            color = MaterialTheme.colorScheme.surface,
-                                            shape = RoundedCornerShape(20.dp),
-                                            border = BorderStroke(1.dp, extra.hairline),
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clip(RoundedCornerShape(20.dp))
-                                                .clickable {
-                                                    selectedPublicStory = pub
-                                                    onSelectPublicStory(pub.id)
-                                                }
-                                        ) {
-                                            Column(modifier = Modifier.padding(18.dp)) {
-                                                Row(
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    CategoryBadge(category = cat)
-                                                    Text(
-                                                        text = pub.authorDisplayName,
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = MaterialTheme.colorScheme.primary
-                                                    )
-                                                }
-                                                Spacer(modifier = Modifier.height(10.dp))
-                                                if (pub.title.isNotBlank()) {
-                                                    Text(
-                                                        text = pub.title,
-                                                        style = MaterialTheme.typography.headlineSmall,
-                                                        color = MaterialTheme.colorScheme.onSurface
-                                                    )
-                                                    Spacer(modifier = Modifier.height(4.dp))
-                                                }
-                                                Text(
-                                                    text = "“${pub.questionText}”",
-                                                    style = MaterialTheme.typography.bodySmall.copy(fontStyle = FontStyle.Italic),
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    maxLines = 2
-                                                )
-                                                Spacer(modifier = Modifier.height(10.dp))
-                                                Text(
-                                                    text = pub.body,
-                                                    style = MaterialTheme.typography.bodyLarge,
-                                                    color = MaterialTheme.colorScheme.onSurface,
-                                                    maxLines = 4
-                                                )
-                                                Spacer(modifier = Modifier.height(12.dp))
-                                                Row(
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    Text(
-                                                        text = formatJournalDate(pub.createdAt),
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                    )
-                                                    Text(
-                                                        text = if (openComments) "Open to gentle notes" else "Comments off",
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = if (openComments) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
                                                     )
                                                 }
                                             }

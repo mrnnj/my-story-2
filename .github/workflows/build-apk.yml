@@ -29,20 +29,54 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
-          packages: 'platform-tools platforms;android-37'
+          packages: 'platform-tools platforms;android-37.0 build-tools;37.0.0'
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.3.1"
 
-      - name: Restore app signing keystore
+      - name: Restore and validate Android app configuration
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.MY_STORY_GOOGLE_SERVICES_JSON }}
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.MY_STORY_DEBUG_KEYSTORE_BASE64 }}
         run: |
-          if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
-            tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore
+          set -euo pipefail
+          if [ ! -f app/google-services.json ]; then
+            if [ -z "$GOOGLE_SERVICES_JSON" ]; then
+              echo "::error::Missing My Story Firebase Android configuration (MY_STORY_GOOGLE_SERVICES_JSON)."
+              exit 1
+            fi
+            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
           fi
-          chmod +x gradlew
+          if [ ! -f debug.keystore ]; then
+            if [ -f debug.keystore.base64 ]; then
+              tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore
+            elif [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+              printf '%s' "$DEBUG_KEYSTORE_BASE64" | base64 -d > debug.keystore
+            else
+              echo "::error::Missing the My Story signing keystore (MY_STORY_DEBUG_KEYSTORE_BASE64). Do not generate an ephemeral key for an update."
+              exit 1
+            fi
+          fi
+          chmod 600 debug.keystore
+          keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey >/dev/null
+          python3 - <<'PYTHON'
+          import json
+          with open("app/google-services.json") as f:
+              config = json.load(f)
+          clients = [c for c in config.get("client", []) if c.get("client_info", {}).get("android_client_info", {}).get("package_name") == "com.aistudio.mystory.kvrnqa"]
+          if not clients:
+              raise SystemExit("Firebase Android app registration does not match My Story package.")
+          if not any(o.get("client_type") == 3 and o.get("client_id") for c in clients for o in c.get("oauth_client", [])):
+              raise SystemExit("Firebase configuration lacks the Google Sign-In web client ID.")
+          PYTHON
 
-      - name: Build APK
-        run: ./gradlew :app:assembleDebug --no-daemon
+      - name: Build APK and run unit tests
+        run: gradle :app:assembleDebug :app:testDebugUnitTest --no-daemon
+
+      - name: Verify APK signature
+        run: "$ANDROID_HOME/build-tools/37.0.0/apksigner verify --print-certs app/build/outputs/apk/debug/app-debug.apk"
 
       - name: Package APK with version name
         id: pkg
@@ -52,7 +86,7 @@ jobs:
           VERSION_CODE="${VERSION_CODE:-1}"
           VERSION_NAME="${VERSION_NAME:-1.0}"
           mkdir -p dist
-          APK_NAME="MyStory-v${VERSION_NAME}-b${VERSION_CODE}.apk"
+          APK_NAME="MyStory-v${VERSION_NAME}-b${VERSION_CODE}-rc.apk"
           cp app/build/outputs/apk/debug/app-debug.apk "dist/${APK_NAME}"
           echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
           echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
@@ -60,7 +94,7 @@ jobs:
           if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
             echo "tag_name=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
           else
-            echo "tag_name=v${VERSION_NAME}-b${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+            echo "tag_name=v${VERSION_NAME}-b${VERSION_CODE}-rc" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Save workflow artifact
@@ -73,12 +107,12 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.pkg.outputs.tag_name }}
-          name: My Story v${{ steps.pkg.outputs.version_name }} (build ${{ steps.pkg.outputs.version_code }})
+          name: My Story v${{ steps.pkg.outputs.version_name }} RC (build ${{ steps.pkg.outputs.version_code }})
           body: |
-            Automated APK build for **My Story v${{ steps.pkg.outputs.version_name }}** (build ${{ steps.pkg.outputs.version_code }}).
+            Release candidate APK for **My Story v${{ steps.pkg.outputs.version_name }}** (build ${{ steps.pkg.outputs.version_code }}).
 
-            Download `${{ steps.pkg.outputs.apk_name }}` below and open it on your Android phone to install or update.
+            Download `${{ steps.pkg.outputs.apk_name }}` for Android testing. Do not uninstall a previous version just to resolve an installation signature conflict.
           files: dist/${{ steps.pkg.outputs.apk_name }}
           draft: false
-          prerelease: false
-          make_latest: "true"
+          prerelease: true
+          make_latest: "false"
